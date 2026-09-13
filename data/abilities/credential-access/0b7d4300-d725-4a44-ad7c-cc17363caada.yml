@@ -1,0 +1,23 @@
+---
+
+- id: 0b7d4300-d725-4a44-ad7c-cc17363caada
+  name: Query browser credential database with sqlite3
+  description: |
+    Read Google Chrome's "Login Data" SQLite database in place with the
+    Apple-signed /usr/bin/sqlite3 CLI. Chrome holds a lock on the file while
+    running, so a plain query fails with "database is locked"; opening it
+    through a file: URI with immutable=1 reads it without taking a lock, so
+    the browser need not be closed and nothing is copied. The password_value
+    column is AES-encrypted at rest, so this returns the stored origins and
+    usernames, which is the query an infostealer issues before decryption.
+    Because sqlite3 is a trusted platform binary, this bypasses detections
+    that key on code-signing trust rather than on the access itself.
+  tactic: credential-access
+  technique:
+    attack_id: T1555.003
+    name: "Credentials from Password Stores: Credentials from Web Browsers"
+  platforms:
+    darwin:
+      sh:
+        command: |
+          sqlite3 "file:${HOME}/Library/Application Support/Google/Chrome/Default/Login Data?immutable=1" "SELECT origin_url, username_value, length(password_value) FROM logins;"
