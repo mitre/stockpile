@@ -1,0 +1,22 @@
+- id: f96ed096-9757-41ba-a29f-7e8511609abe
+  name: Decode Base64-Encoded Data
+  description: |
+    Deobfuscates base64-encoded content, a routine step adversaries use to unpack
+    obfuscated commands or staged payloads before execution.
+  tactic: defense-evasion
+  technique:
+    attack_id: T1140
+    name: Deobfuscate/Decode Files or Information
+  platforms:
+    linux:
+      sh:
+        command: |
+          echo 'Y2FsZGVyYS10MTE0MC1kZW9iZnVzY2F0aW9uLXRlc3Q=' | base64 -d
+    darwin:
+      sh:
+        command: |
+          echo 'Y2FsZGVyYS10MTE0MC1kZW9iZnVzY2F0aW9uLXRlc3Q=' | base64 -d
+    windows:
+      psh,pwsh:
+        command: |
+          [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('Y2FsZGVyYS10MTE0MC1kZW9iZnVzY2F0aW9uLXRlc3Q='))
