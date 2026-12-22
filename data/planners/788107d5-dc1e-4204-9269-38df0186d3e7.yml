@@ -10,6 +10,7 @@ description: |
   moving on to the next phase. In phaseless operations, all applicable commands are executed in a single phase which
   will then run to completion and finish the operation.
 module: plugins.stockpile.app.planners.batch
+supports_steps: True
 params: {}
 ignore_enforcement_modules: []
 allow_repeatable_abilities: True

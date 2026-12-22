@@ -9,6 +9,7 @@ description: |
   abilities available to the provided adversary, in the order of tactics provided in the ATT&CK matrix, looping if
   more things can be done.
 module: plugins.stockpile.app.planners.buckets
+supports_steps: True
 params: {}
 ignore_enforcement_modules: []
 allow_repeatable_abilities: False

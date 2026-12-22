@@ -74,7 +74,10 @@ class LogicalPlanner:
         # Get highest scoring link over all agents
         agent_link_rewards = []
         for agent in self.operation.agents:
-            ao = self.operation.adversary.atomic_ordering
+            ao = [
+                step['ability_id'] if isinstance(step, dict) else step
+                for step in self.operation.adversary.atomic_ordering
+            ]
             abilities = await self.data_svc.locate(
                 'abilities', match=dict(ability_id=tuple(ao))
             )

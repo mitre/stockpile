@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, AsyncMock, patch
 
 import pytest
+import yaml
 
 from tests.conftest import (
     FakeOperation, FakeLink, FakeAgent, FakeAbility, FakeExecutor,
@@ -372,6 +373,43 @@ class TestLookAheadPlanner:
         op.adversary = FakeAdversary(atomic_ordering=[])
         await planner.look_ahead()
         assert planner.next_bucket is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('atomic_ordering, expected', [
+        (['ab-1', 'ab-2'], ['ab-2', 'ab-1']),
+        ([{'ability_id': 'ab-1', 'metadata': {'step_id': 's1'}}, 'ab-2'], ['ab-2', 'ab-1']),
+        ([{'ability_id': 'ab-1', 'metadata': {'step_id': 's1'}}, 'ab-2',
+          {'ability_id': 'ab-1', 'metadata': {'step_id': 's2'}}], ['ab-2', 'ab-1', 'ab-1']),
+    ], ids=['plain ids', 'step with values', 'one ability twice'])
+    async def test_look_ahead_runs_every_step(self, atomic_ordering, expected):
+        abilities = {name: FakeAbility(ability_id=name, _executor=FakeExecutor(command='test')) for name in ('ab-1', 'ab-2')}
+        links = [FakeLink(id=index, ability=abilities[step['ability_id'] if isinstance(step, dict) else step])
+                 for index, step in enumerate(atomic_ordering)]
+        op = FakeOperation(agents=[FakeAgent()], adversary=FakeAdversary(atomic_ordering=atomic_ordering))
+
+        async def locate(_, match):
+            return [ability for name, ability in abilities.items() if name in match['ability_id']]
+
+        async def get_links(operation, agent, trim):
+            return [link for link in links if link not in operation._applied]
+
+        planning_svc = MagicMock()
+        planning_svc.get_links = get_links
+        planning_svc.get_service.return_value.locate = locate
+        planner = self.Mod.LogicalPlanner(op, planning_svc, ability_rewards={'ab-2': 5})
+        while planner.next_bucket:
+            await planner.look_ahead()
+        assert [link.ability.ability_id for link in op._applied] == expected
+        uses = [link.id for link in op._applied if link.ability.ability_id == 'ab-1']
+        assert uses == sorted(uses)
+
+
+# ===== planners that support steps with their own values =====
+
+def test_planners_marked_for_steps():
+    # bayes and guided drop steps by design, so they must not carry the mark.
+    planners = [yaml.safe_load(path.read_text()) for path in (_REPO_ROOT / 'data' / 'planners').glob('*.yml')]
+    assert {planner['name'] for planner in planners if planner.get('supports_steps')} == {'batch', 'buckets', 'look ahead'}
 
 
 # ===== guided planner (basic structural tests) =====
