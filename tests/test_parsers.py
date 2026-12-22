@@ -377,6 +377,10 @@ class TestNbtstatParser:
         assert len(rels) == 1
         assert rels[0].source.value == 'WORKGROUP'
 
+    def test_group_match_without_padding(self):
+        rels = self.Parser(_pi()).parse('WORKGROUP <00> GROUP')
+        assert [rel.source.value for rel in rels] == ['WORKGROUP']
+
     def test_no_group_match(self):
         p = self.Parser(_pi())
         blob = '    HOSTNAME        <00>  UNIQUE'

@@ -310,7 +310,7 @@ def _install_caldera_shims():
                 return None
 
     modules_to_shim['app.utility.base_parser'] = _make_mod(
-        'app.utility.base_parser', BaseParser=_BaseParser)
+        'app.utility.base_parser', BaseParser=_BaseParser, PARSER_SIGNALS_FAILURE=418)
 
     # BaseService shim
     class _BaseService:
