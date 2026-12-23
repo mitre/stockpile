@@ -154,7 +154,7 @@ class TestCaesarCipher:
         assert shift >= 1
         assert shift <= 26
         # Decrypt
-        decrypted = ''.join([chr(ord(c) - shift) if c.isalpha() else c for c in encrypted])
+        decrypted = ''.join([chr(ord(c) - shift) for c in encrypted])
         assert decrypted == 'abc'
 
     def test_apply_cipher_non_alpha_unchanged(self):
