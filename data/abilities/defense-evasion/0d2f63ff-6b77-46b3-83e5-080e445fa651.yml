@@ -1,6 +1,6 @@
 - tactic: defense-evasion
   technique_name: 'Hide Artifacts: Hidden Files and Directories'
-  technique_id: ' T1564.001'
+  technique_id: T1564.001
   name: Hide Agent Executable
   description: Uses the Windows "attrib" command to hide the agent binary
   executors:

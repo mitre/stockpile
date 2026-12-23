@@ -18,10 +18,6 @@ FILES = sorted(os.path.relpath(path, ABILITIES_DIR)
 DECODE_FILE = os.path.join('defense-evasion', 'f96ed096-9757-41ba-a29f-7e8511609abe.yml')
 # These are payloads of the agent plugin
 AGENT_PAYLOADS = {'sandcat.go', 'sandcat.go-darwin', 'sandcat.go-linux', 'sandcat.go-windows'}
-WRONG_TODAY = {
-    os.path.join('defense-evasion', '0d2f63ff-6b77-46b3-83e5-080e445fa651.yml'): 'its technique id starts with a space',
-    os.path.join('defense-evasion', 'f2130677-8f66-4be4-a18f-bdfe5519a8c7.yml'): 'its technique id starts with a space',
-}
 
 
 def read_ability(file):
@@ -54,15 +50,12 @@ class TestEveryAbilityFile:
     """One rule for every file: what it says about itself is true, so Caldera shows, finds and runs what is meant."""
 
     def test_subjects_are_found(self):
-        assert len(FILES) >= 211
-        assert set(WRONG_TODAY) <= set(FILES)
+        assert len(FILES) >= 212
         used = {payload for file in FILES for executor in find_executors(read_ability(file)).values()
                 for payload in executor.get('payloads') or []}
         assert AGENT_PAYLOADS <= used, 'remove what no ability uses'
 
-    @pytest.mark.parametrize('file', [
-        pytest.param(file, marks=pytest.mark.xfail(reason=WRONG_TODAY[file], strict=True) if file in WRONG_TODAY else ())
-        for file in FILES])
+    @pytest.mark.parametrize('file', FILES)
     def test_every_file(self, file):
         ability = read_ability(file)
         assert file == os.path.join(ability['tactic'], ability['id'] + '.yml')
