@@ -10,8 +10,14 @@
     the browser need not be closed and nothing is copied. The password_value
     column is AES-encrypted at rest, so this returns the stored origins and
     usernames, which is the query an infostealer issues before decryption.
-    Because sqlite3 is a trusted platform binary, this bypasses detections
-    that key on code-signing trust rather than on the access itself.
+    Because /usr/bin/sqlite3 is a trusted platform binary, this bypasses
+    detections that key on code-signing trust rather than on the access
+    itself.
+    The origin_url and username_value columns are the target's real saved
+    site addresses and account names, not synthetic values. Caldera keeps
+    command output in the operation record, so this ability writes those
+    real credentials' metadata to the operation. Treat that output as
+    sensitive and get authorization before running it on anyone's machine.
   tactic: credential-access
   technique:
     attack_id: T1555.003
@@ -20,4 +26,4 @@
     darwin:
       sh:
         command: |
-          sqlite3 "file:${HOME}/Library/Application Support/Google/Chrome/Default/Login Data?immutable=1" "SELECT origin_url, username_value, length(password_value) FROM logins;"
+          /usr/bin/sqlite3 "file:${HOME}/Library/Application Support/Google/Chrome/Default/Login Data?immutable=1" "SELECT origin_url, username_value, length(password_value) FROM logins;"
