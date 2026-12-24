@@ -3,6 +3,8 @@
 Caldera asks for the length of the answer: with None or an error instead of a list, the facts of the step are lost and only
 the debug log says so.
 
+What a parser finds stands in the output, also when a line of it is missing. A later step runs with a value that was made up.
+
 The parsers are found, not listed: those of this plugin, and those of Caldera and of its other plugins if this plugin is in
 the plugins folder of Caldera. Each one gets the mappings of the abilities that use it. What Caldera has in app/learning is
 not for abilities, and is not checked here.
@@ -10,6 +12,7 @@ not for abilities, and is not checked here.
 
 import ast
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -38,6 +41,10 @@ EXPECTED_OUTPUT = {
     'plugins.stockpile.app.parsers.basic': 'text',
     'plugins.stockpile.app.parsers.bookmarks': '{"roots": {"bookmark_bar": {"children": [{"name": "a", "url": "https://example.com"}]}}}',
     'plugins.stockpile.app.parsers.broadcastip': 'inet 192.168.1.5 netmask 255.255.255.0 broadcast 192.168.1.255',
+    'plugins.stockpile.app.parsers.esc_auth': "Got hash for 'user@example.com': 0123456789abcdef0123456789abcdef:0123456789abcdef0123456789abcdef",
+    'plugins.stockpile.app.parsers.esc_find': ('{"Certificate Templates": {"0": {\n"Template Name": "User",\n'
+                                               '"Certificate Authorities": ["EXAMPLE-CA"],\n"[!] Vulnerabilities": {"ESC1": "text"}}}}'),
+    'plugins.stockpile.app.parsers.esc_pfx': '/tmp/user.pfx',
     'plugins.stockpile.app.parsers.filename': 'report.txt',
     'plugins.stockpile.app.parsers.firewallping': '    Packets: Sent = 4, Received = 4, Lost = 0 (0% loss),',
     'plugins.stockpile.app.parsers.gdomain': 'dnshostname : dc01.example.com\noperatingsystemversion : 10.0 (17763)',
@@ -86,6 +93,9 @@ KNOWN_ISSUES = {
         (TypeError, set(OTHER_OUTPUT), 'takes output with a name and an address only'),
     'plugins.stockpile.app.parsers.scan':
         (IndexError, set(OTHER_OUTPUT) - {'nothing', 'JSON object', 'JSON list', 'long line'}, 'takes lines with a separator only'),
+}
+NOT_FROM_THE_OUTPUT = {
+    'plugins.stockpile.app.parsers.netlocalgroup': 'gives the name of an ability, and fails without the block of the users',
 }
 
 
@@ -168,9 +178,26 @@ def test_expected_output_gives_results(module, parse):
     assert len(answer) > 0
 
 
+def _words(*texts):
+    return {word for text in texts for word in re.findall(r'\w+', str(text).lower())}
+
+
+@pytest.mark.parametrize('module', [pytest.param(module, marks=pytest.mark.xfail(strict=True, reason=NOT_FROM_THE_OUTPUT[module]))
+                                    if module in NOT_FROM_THE_OUTPUT else module for module in PARSERS if module in EXPECTED_OUTPUT])
+def test_values_stand_in_the_output(module, parse, mappings):
+    """The parsers with known issues get the whole output only, because they stop with an error at other output."""
+    lines = EXPECTED_OUTPUT[module].splitlines(keepends=True)
+    left_out = () if module in KNOWN_ISSUES else range(len(lines))
+    given = _words('1', *(config.get('custom_parser_vals') for config in mappings.get(module) or WITHOUT_ABILITY))
+    for output in (''.join(lines), *(''.join(lines[:number] + lines[number + 1:]) for number in left_out)):
+        found = [answer for answer in parse(module, output) if hasattr(answer, 'source')]
+        values = [fact.value for answer in found for fact in (answer.source, answer.target) if fact and fact.value]
+        assert [value for value in values if not _words(value) <= _words(output) | given] == [], output
+
+
 def test_enough_parsers_are_checked():
     of_this_plugin = {module for module in PARSERS if module.startswith(OF_THIS_PLUGIN)}
-    assert len(of_this_plugin) >= 23
+    assert len(of_this_plugin) >= 26
     assert of_this_plugin <= set(EXPECTED_OUTPUT)
     names = tuple(name for name in _folders() if name)
     assert {module for module in (*EXPECTED_OUTPUT, *KNOWN_ISSUES) if module.startswith(names)} <= set(PARSERS)

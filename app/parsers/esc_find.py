@@ -25,8 +25,9 @@ class Parser(BaseParser):
       ESC1: msPKI-Certificate-Name-Flag has ENROLLEE_SUPPLIES_SUBJECT AND a
             client-auth-capable EKU (Client Authentication / Smart Card Logon /
             PKINIT Client Authentication / Any Purpose).
-      ESC2: pkiextendedkeyusage has 'Any Purpose' (or no EKU). Also flagged ESC3,
-            matching certipy, because an Any Purpose cert is agent-capable.
+      ESC2: pkiextendedkeyusage has 'Any Purpose' (or no EKU, which Certify prints
+            as '<null>' or as nothing). Also flagged ESC3, matching certipy,
+            because an Any Purpose cert is agent-capable.
       ESC3: pkiextendedkeyusage has 'Certificate Request Agent'.
       ESC4: a low-privileged principal (e.g. Domain Users) appears under any of
             the dangerous Object Control permissions (Full Control / WriteOwner /
@@ -35,6 +36,9 @@ class Parser(BaseParser):
     The dual-flag on ESC2 (also emitting esc3.template.name) is deliberate and
     matches the Linux fact set, so the ESC3 branch fires for the Any Purpose
     template on both platforms.
+
+    A template that no CA offers gives no fact, because no certificate can be
+    requested from it. certipy lists such templates for ESC4 as well.
     """
 
     SUPPORTED = ("ESC1", "ESC2", "ESC3", "ESC4")
@@ -78,13 +82,12 @@ class Parser(BaseParser):
             if not isinstance(entry, dict):
                 continue
             name = entry.get('Template Name')
-            cas = entry.get('Certificate Authorities') or []
-            ca = cas[0] if isinstance(cas, list) and cas else 'Unknown-CA'
+            cas = entry.get('Certificate Authorities')
             vulns = entry.get('[!] Vulnerabilities') or {}
-            if not name or not isinstance(vulns, dict):
+            if not name or not cas or not isinstance(cas, list) or not isinstance(vulns, dict):
                 continue
             for esc in vulns:
-                self._emit(relationships, esc.strip().upper(), name, ca)
+                self._emit(relationships, esc.strip().upper(), name, cas[0])
         return relationships
 
     # ---------- Windows / Certify (text) ----------
@@ -94,17 +97,16 @@ class Parser(BaseParser):
         # Keep it simple and robust: slice on the 'Template Name' anchor.
         blocks = re.split(r'\n(?=\s*CA Name\s*:)', blob)
         for b in blocks:
-            name_m = re.search(r'Template Name\s*:\s*(\S+)', b)
-            ca_m = re.search(r'CA Name\s*:\s*(\S+)', b)
-            if not name_m:
+            name = self._field(b, 'Template Name')
+            ca_full = self._field(b, 'CA Name')
+            if not name or not ca_full:
                 continue
-            name = name_m.group(1).strip()
-            ca_full = ca_m.group(1).strip() if ca_m else 'Unknown-CA'
             # Certify prints CA as HOST\CA-NAME; certipy facts use the CA-NAME
             # only, so take the part after the last backslash to stay symmetric.
             ca = ca_full.split('\\')[-1] if '\\' in ca_full else ca_full
 
-            name_flags = self._field(b, 'msPKI-Certificate-Name-Flag')
+            # The source of Certify 1.1.0 has the first label, its README the second.
+            name_flags = self._field(b, 'msPKI-Certificate-Name-Flag') or self._field(b, 'msPKI-Certificates-Name-Flag')
             ekus = self._field(b, 'pkiextendedkeyusage')
             classes = self._classify(b, name_flags, ekus)
             for esc in classes:
@@ -115,13 +117,14 @@ class Parser(BaseParser):
         classes = set()
         nf = (name_flags or '').lower()
         eku = (ekus or '').lower()
-        has_client_auth = any(k in eku for k in self.CLIENT_AUTH_EKUS)
+        no_eku = ekus in ('', '<null>')
+        has_client_auth = no_eku or any(k in eku for k in self.CLIENT_AUTH_EKUS)
 
         # ESC1: enrollee supplies subject + client-auth EKU
         if 'enrollee_supplies_subject' in nf and has_client_auth:
             classes.add('ESC1')
         # ESC2: Any Purpose (or no EKU). Also dual-flag ESC3 like certipy.
-        if 'any purpose' in eku or eku.strip() == '':
+        if 'any purpose' in eku or no_eku:
             classes.add('ESC2')
             classes.add('ESC3')
         # ESC3: Certificate Request Agent
@@ -145,13 +148,15 @@ class Parser(BaseParser):
             # capture the lines belonging to this label until the next label
             m = re.search(re.escape(label) + r'\s*:(.*?)(?=\n\s*\w[\w ]*principals\s*:|\n\s*owner\s*:|\Z)',
                         section, re.S)
-            if m and any(lp in m.group(1) for lp in self.LOWPRIV):
+            # Each line has DOMAIN\name, then the SID, sometimes without a blank between them.
+            if m and any(name.strip() in self.LOWPRIV for name in re.findall(r'([^\\\n]+?)\s*s-1-', m.group(1))):
                 return True
         return False
 
     def _field(self, block, label):
-        m = re.search(re.escape(label) + r'\s*:\s*(.+)', block)
-        return m.group(1).strip() if m else ''
+        """The text behind a label on the same line, or None without that label."""
+        m = re.search(re.escape(label) + r'\s*:(.*)', block)
+        return m.group(1).strip() if m else None
 
     def _emit(self, relationships, esc_key, name, ca):
         if esc_key not in self.SUPPORTED:
