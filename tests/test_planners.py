@@ -256,6 +256,17 @@ class TestBayesPlanner:
         assert 'host.ip' not in result
         assert 'safe.trait' in result
 
+    @pytest.mark.parametrize('statuses, expected', [
+        ([1, 1, 1], (0, 3)), ([1, 0, 1, 1], (0.25, 4)), ([0, 0, 0], (1, 3)), ([1, 1], (None, 2)), ([], (None, 0)),
+    ], ids=['none worked', 'one of four worked', 'all worked', 'too few', 'nothing yet'])
+    async def test_probability_of_success(self, statuses, expected):
+        link = dict(command='', executor=FakeExecutor(), ability=FakeAbility(ability_id='ab-1'))
+        past = FakeOperation(adversary=FakeAdversary(), chain=[FakeLink(status=status, **link) for status in statuses])
+        planner = self._make_planner()
+        planner.matrix_past_links = await planner._build_past_links_matrix([past])
+        chance, observations = planner._get_link_success_probability({'Ability_ID': 'ab-1'})
+        assert (chance if chance is None else round(chance, 9), observations) == expected
+
     def test_feature_names(self):
         assert len(self.Mod.FEATURE_NAMES) == 16
 

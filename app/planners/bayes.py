@@ -258,6 +258,8 @@ class LogicalPlanner:
             query=query_features)
         query_features_success_links_count = len(query_features_success_matrix)
         successful_links_count = len(success_matrix)
+        if not successful_links_count:
+            return 0, query_links_count
 
         # Bayes applied to queried links (actions)
         prob_a = successful_links_count / total_links_count
