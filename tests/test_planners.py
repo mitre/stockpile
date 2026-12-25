@@ -423,7 +423,7 @@ def test_planners_marked_for_steps():
     assert {planner['name'] for planner in planners if planner.get('supports_steps')} == {'batch', 'buckets', 'look ahead'}
 
 
-# ===== guided planner (basic structural tests) =====
+# ===== guided planner =====
 
 class TestGuidedPlanner:
     Mod = _load_planner('guided')
@@ -556,3 +556,85 @@ class TestGuidedPlanner:
         assert self.Mod.DEFAULT_GOAL_WEIGHT == 1
         assert self.Mod.DEFAULT_FACT_SCORE_WEIGHT == 0
         assert self.Mod.DEFAULT_EXHAUSTION_GOAL_COUNT == 1
+
+
+def test_attack_graph():
+    """There are two ways from 's' to the goal 'g', one of them longer. The goal leads back to 's'."""
+    graph = TestGuidedPlanner.Mod.AttackGraph()
+    for source, target in ('ag', 'bg', 'cb', 'sa', 'sc', 'gs', 'se'):
+        graph.add_edge(source, target)
+    assert graph.shortest_paths('g') == dict(g=['g'], a=['a', 'g'], b=['b', 'g'], c=['c', 'b', 'g'], s=['s', 'a', 'g'])
+    assert graph.shortest_paths('unknown') == {}
+    assert graph.ends() == ['e']
+
+
+class ReachableGoal(FakeGoal):
+
+    def satisfied(self, facts):
+        return any(fact.trait == self.target for fact in facts)
+
+
+class TestGuidedPlannerChooses:
+    """The planner with an agent that runs every command and finds every fact that the ability can find."""
+    Mod = _load_planner('guided')
+    # ability -> the facts that its command needs, and those that it finds
+    ABILITIES = dict(prepare=([], []), long_1=([], ['a']), long_2=(['a'], ['b']), long_3=(['b'], ['goal']), short_1=([], ['c']),
+                     short_2=(['c'], ['goal']), aside=([], ['d']), use=(['goal'], []), no_command=([], ['goal']))
+    CIRCLE = dict(there=(['x'], ['y']), back=(['y'], ['x']))
+
+    async def _run(self, abilities, goals, **params):
+        """Returns the abilities in the order in which the planner used them, and what it wrote to the log."""
+        made = {name: FakeAbility(ability_id=name, name=name, _executor=FakeExecutor(
+            command=None if name == 'no_command' else name, test=' '.join('#{%s}' % fact for fact in needs),
+            parsers=[FakeParser([FakeParserConfig(source=fact)]) for fact in finds])) for name, (needs, finds) in abilities.items()}
+        operation = FakeOperation(agents=[FakeAgent()], objective=FakeObjective(goals=goals), adversary=FakeAdversary(atomic_ordering=list(made)))
+
+        async def get_links(operation, agent=None):
+            known = {fact.trait for fact in operation._facts}
+            return [FakeLink(id=name, ability=ability) for name, ability in made.items()
+                    if ability._executor.command and set(abilities[name][0]) <= known and name not in [link.id for link in operation._applied]]
+
+        async def finish(links):
+            operation._facts = [FakeFact(trait=fact, value='1') for link in operation._applied for fact in abilities[link.id][1]]
+
+        async def locate(kind, match):
+            found = made.values() if kind == 'abilities' else operation.agents
+            return [each for each in found if kind == 'agents' or each.ability_id in match['ability_id']]
+
+        operation.wait_for_links_completion = finish
+        planning_svc = MagicMock(get_links=get_links)
+        planning_svc.get_service.return_value.locate = locate
+        planner = self.Mod.LogicalPlanner(operation, planning_svc, **params)
+        await planner.guided()
+        assert planner.next_bucket is None
+        return [link.id for link in operation._applied], planning_svc.log
+
+    async def test_shortest_way_to_a_goal(self):
+        """What comes before a step and finds nothing is run before it. Nothing is run after the goal."""
+        used, _ = await self._run(self.ABILITIES, [ReachableGoal(target='goal')])
+        assert used == ['prepare', 'short_1', 'short_2']
+
+    async def test_every_step_without_a_goal(self):
+        for goals in ([], [FakeGoal(target='exhaustion')]):
+            used, _ = await self._run(self.ABILITIES, goals)
+            assert sorted(used) == sorted(set(self.ABILITIES) - {'no_command'})
+            assert used.index('use') > used.index('short_2')
+
+    async def test_goal_that_nothing_leads_to(self):
+        """It is left out and named in the log. The planner still reaches the other goals."""
+        used, log = await self._run(self.ABILITIES, [FakeGoal(target='unknown')])
+        assert used == [] and 'unknown' in str(log.warning.call_args)
+        used, log = await self._run(self.ABILITIES, [ReachableGoal(target='goal'), FakeGoal(target='unknown')])
+        assert used[-1] == 'short_2' and 'unknown' in str(log.warning.call_args) and "'goal'" not in str(log.warning.call_args)
+        _, log = await self._run(self.ABILITIES, [ReachableGoal(target='goal')])
+        log.warning.assert_not_called()
+
+    @pytest.mark.parametrize('abilities', [{}, dict(alone=([], [])), CIRCLE], ids=['no ability', 'no facts', 'circle'])
+    @pytest.mark.parametrize('goals', [[], [FakeGoal(target='x')]], ids=['no goal', 'goal'])
+    async def test_nothing_to_choose_from(self, abilities, goals):
+        assert (await self._run(abilities, goals))[0] == []
+
+    async def test_debug_writes_the_graph_to_the_log(self):
+        _, log = await self._run(dict(find=([], ['a']), use=(['a'], [])), [], debug=True)
+        lines = [call.args[0] % call.args[1:] for call in log.debug.call_args_list if len(call.args) == 3]
+        assert lines == ['[guided] find..:find leads to a', '[guided] a leads to use..:use']

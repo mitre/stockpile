@@ -1,10 +1,7 @@
 import collections
 import copy
 import re
-from typing import Dict, List, Tuple
-
-import networkx as nx
-import numpy as np
+from typing import Dict, List, Tuple, Union
 
 from app.objects.c_ability import Ability
 from app.objects.c_agent import Agent
@@ -30,7 +27,40 @@ DEFAULT_GOAL_WEIGHT = 1
 DEFAULT_FACT_SCORE_WEIGHT = 0
 DEFAULT_EXHAUSTION_GOAL_COUNT = 1
 
-DEBUG_ATTACK_GRAPH_FILEPATH = 'guided_attack_graph.pdf'
+
+class AttackGraph:
+    """
+    Shows what leads to what: a fact to each ability that needs it, and an ability to each fact that it can find.
+    """
+
+    def __init__(self):
+        self.sources = {}  # each ability and fact, with those that lead to it; dictionaries, because they keep the order
+
+    def add_edge(self, source: Union[Ability, str], target: Union[Ability, str]):
+        self.sources.setdefault(source, {})
+        self.sources.setdefault(target, {})[source] = True
+
+    def ends(self) -> List[Union[Ability, str]]:
+        """
+        Finds the abilities and facts that lead to nothing.
+        """
+        leading = {source for sources in self.sources.values() for source in sources}
+        return [node for node in self.sources if node not in leading]
+
+    def shortest_paths(self, target: Union[Ability, str]) -> Dict[Union[Ability, str], List[Union[Ability, str]]]:
+        """
+        Finds a shortest path to the target from each ability and fact that leads to it. Nothing leads to a target that is not
+        in the graph.
+        """
+        paths = {target: [target]} if target in self.sources else {}
+        waiting = collections.deque(paths)
+        while waiting:
+            node = waiting.popleft()
+            for source in self.sources[node]:
+                if source not in paths:
+                    paths[source] = [source, *paths[node]]
+                    waiting.append(source)
+        return paths
 
 
 class LogicalPlanner:
@@ -161,6 +191,9 @@ class LogicalPlanner:
             attack_graph, goals=planner_goals
         )
         effective_distance_table = copy.deepcopy(absolute_distance_table)
+        for goal in planner_goals:
+            if not any(isinstance(node, Ability) for node in attack_graph.shortest_paths(goal.target)):
+                self.planning_svc.log.warning('The guided planner leaves out the goal "%s": no ability leads to it', goal.target)
 
         goal_links = await self._get_goal_links(absolute_distance_table, agent=agent)
         while len(planner_goals) > 0 and len(goal_links) > 0:
@@ -194,12 +227,12 @@ class LogicalPlanner:
 
     async def _build_attack_graph(
         self, ability_ids: List[str], agent: Agent
-    ) -> nx.DiGraph:
+    ) -> AttackGraph:
         """
         Produces a directed graph that includes nodes for each ability, and nodes of each input and output fact
         of those abilities.
         """
-        attack_graph = nx.DiGraph()
+        attack_graph = AttackGraph()
         for ability_id in ability_ids:
             for ability in await self.data_svc.locate(
                 'abilities', dict(ability_id=ability_id)
@@ -222,38 +255,20 @@ class LogicalPlanner:
                 attack_graph = await self._requirement_edges(ability, attack_graph)
         return attack_graph
 
-    async def _show_attack_graph(self, g):
-        """DEBUG function -
-        convert graph to human readable/useful nodes and pop-up window
-
-        WARN: matplotlib will create a deluge of debug messages.
+    async def _show_attack_graph(self, graph: AttackGraph):
         """
-        from pathlib import Path
-        import matplotlib.pyplot as plt
+        DEBUG function - writes what leads to what to the log.
+        """
+        def name(node):
+            return node if isinstance(node, str) else '{}..:{}'.format(node.ability_id[:7], node.name)
 
-        PDF_FILE = Path.home().joinpath(DEBUG_ATTACK_GRAPH_FILEPATH)
-        g_c = nx.DiGraph()
-        for e in g.edges:
-            s, t = e
-            if not isinstance(s, str):
-                s = '{}:{}'.format(s.ability_id[:7] + '..', s.name)
-            if not isinstance(e[1], str):
-                t = '{}:{}'.format(t.ability_id[:7] + '..', t.name)
-            g_c.add_edge(s, t)
-        pos = nx.spring_layout(g_c, k=0.60, iterations=30)
-        nx.draw(
-            g_c,
-            pos=pos,
-            with_labels=True,
-            node_color='red',
-            edge_color='black',
-            font_weight='bold',
-        )
-        plt.savefig(PDF_FILE)
+        for target, sources in graph.sources.items():
+            for source in sources:
+                self.planning_svc.log.debug('[guided] %s leads to %s', name(source), name(target))
 
     async def _output_fact_edges(
-        self, ability: Ability, graph: nx.DiGraph, agent: Agent
-    ) -> nx.DiGraph:
+        self, ability: Ability, graph: AttackGraph, agent: Agent
+    ) -> AttackGraph:
         """
         Adds output facts to a directed graph based on the parserconfigs included in an ability.
         """
@@ -270,8 +285,8 @@ class LogicalPlanner:
         return graph
 
     async def _input_fact_edges(
-        self, ability: Ability, graph: nx.DiGraph, agent: Agent
-    ) -> nx.DiGraph:
+        self, ability: Ability, graph: AttackGraph, agent: Agent
+    ) -> AttackGraph:
         """
         Adds input facts to a directed graph based on the facts present in a command template.
         """
@@ -291,7 +306,7 @@ class LogicalPlanner:
                 add_to_graph(fact)
         return graph
 
-    async def _requirement_edges(self, ability: Ability, graph: nx.Graph) -> nx.DiGraph:
+    async def _requirement_edges(self, ability: Ability, graph: AttackGraph) -> AttackGraph:
         """
         Adds requirement information to a directed graph.
         """
@@ -303,14 +318,11 @@ class LogicalPlanner:
                     graph.add_edge(relationship['target'], ability)
         return graph
 
-    async def _create_terminal_goals(self, attack_graph: nx.DiGraph) -> List[Goal]:
+    async def _create_terminal_goals(self, attack_graph: AttackGraph) -> List[Goal]:
         """
         Infers goals based on which nodes in a directed graph have an outward degreee of zero.
         """
-        terminal_nodes = [
-            node for node, degree in attack_graph.out_degree() if degree == 0
-        ]
-        aggregated_goals = collections.Counter(terminal_nodes)
+        aggregated_goals = collections.Counter(attack_graph.ends())
         goals = [
             Goal(target=trait, operator='*', count=count * self.exhaustion_goal_count)
             for trait, count in aggregated_goals.items()
@@ -318,7 +330,7 @@ class LogicalPlanner:
         return goals
 
     async def _build_distance_table(
-        self, graph: nx.DiGraph, goals: List[Goal]
+        self, graph: AttackGraph, goals: List[Goal]
     ) -> Dict[str, float]:
         """
         Constructs a table of shortest distance from each ability to one of the goals. The weights get
@@ -329,9 +341,7 @@ class LogicalPlanner:
         max_dist = 0
 
         for goal in goals:
-            shortest_path = nx.shortest_path(graph, target=goal.target)
-
-            for node, path in shortest_path.items():
+            for node, path in graph.shortest_paths(goal.target).items():
                 if not isinstance(node, Ability):
                     continue
 
@@ -358,7 +368,7 @@ class LogicalPlanner:
         return ability_distances
 
     async def _handle_goal_achieved(
-        self, attack_graph: nx.DiGraph, goals: List[Goal] = None
+        self, attack_graph: AttackGraph, goals: List[Goal] = None
     ) -> Tuple[Dict[str, float], Dict[str, float]]:
         """
         Rebuilds the distance table based on a revised set of goals.
@@ -508,10 +518,10 @@ class LogicalPlanner:
             return False
 
         if self.last_action:
-            last_ability_index = np.where(self.last_action.ability_id == np.array(ability_ids))[0][0]
+            last_ability_index = ability_ids.index(self.last_action.ability_id)
         else:
             last_ability_index = 0
-        link_ability_index = np.where(link.ability.ability_id == np.array(ability_ids))[0][0]
+        link_ability_index = ability_ids.index(link.ability.ability_id)
 
         agent = (await self.data_svc.locate('agents', match=dict(paw=link.paw)))[0]
         links = await self.planning_svc.get_links(self.operation, agent=agent)

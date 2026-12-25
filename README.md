@@ -18,7 +18,7 @@ This is a core CALDERA plugin and is loaded by default via the plugin loader. En
 
 ## Dependencies/Requirements:
 
-No additional dependencies are required beyond a standard CALDERA installation.
+No additional dependencies are required beyond a standard CALDERA installation, except for abilities with a `.donut` payload: they need the `donut-shellcode` package that `requirements.txt` lists.
 
 ## Getting Started:
 

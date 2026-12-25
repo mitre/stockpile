@@ -77,6 +77,8 @@ class FakeLink:
 
 
 class FakeAgent:
+    RESERVED = {'paw', 'server'}  # what a command can name although it is no fact
+
     def __init__(self, paw='abc', host='host1', contact='http', trusted=True,
                  privilege='User', architecture='amd64'):
         self.paw = paw
