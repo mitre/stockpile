@@ -638,3 +638,26 @@ class TestGuidedPlannerChooses:
         _, log = await self._run(dict(find=([], ['a']), use=(['a'], [])), [], debug=True)
         lines = [call.args[0] % call.args[1:] for call in log.debug.call_args_list if len(call.args) == 3]
         assert lines == ['[guided] find..:find leads to a', '[guided] a leads to use..:use']
+
+    async def test_supporting_steps_come_after_the_last_action(self):
+        """A step that finds nothing and comes before a chosen step is run with it, but only one later than the last action,
+        so a step the planner already passed is not run again."""
+        abilities = dict(early=([], []), seed=([], ['fact']), between=([], []), chosen=(['fact'], []))
+        made = {name: FakeAbility(ability_id=name, name=name, _executor=FakeExecutor(
+            command=name, parsers=[FakeParser([FakeParserConfig(source=fact)]) for fact in finds]))
+            for name, (needs, finds) in abilities.items()}
+        order = list(made)
+        operation = FakeOperation(agents=[FakeAgent()], objective=FakeObjective(goals=[]), adversary=FakeAdversary(atomic_ordering=order))
+
+        async def get_links(operation, agent=None):
+            return [FakeLink(id=name, ability=ability) for name, ability in made.items()]
+
+        async def locate(kind, match):
+            return operation.agents if kind == 'agents' else [made[ability_id] for ability_id in match['ability_id']]
+
+        planning_svc = MagicMock(get_links=get_links)
+        planning_svc.get_service.return_value.locate = locate
+        planner = self.Mod.LogicalPlanner(operation, planning_svc)
+        planner.last_action = made['seed']
+        supporting = await planner._get_supporting_links(FakeLink(id='chosen', ability=made['chosen']), order)
+        assert [link.id for link in supporting] == ['between']  # 'early' comes before the last action, so it is not run again
