@@ -203,6 +203,14 @@ fails before it starts:
   Add-MpPreference -ExclusionProcess "sandcat.exe"
   ```
 
+  Remove the exclusions once the operation is done, so the agent is not left
+  with a permanent gap in coverage:
+
+  ```powershell
+  Remove-MpPreference -ExclusionPath "C:\Users\Public"
+  Remove-MpPreference -ExclusionProcess "sandcat.exe"
+  ```
+
 ### Windows implementation notes (PS 5.1)
 
 The Windows executors target Windows PowerShell 5.1, the sandcat runtime. A few
