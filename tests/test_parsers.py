@@ -908,3 +908,237 @@ class TestNetlocalgroupParser:
         users = p.extract(blob)
         # When no parseable data, extract returns None or empty list
         assert not users
+
+
+# ===== esc_find parser (ADCS enumerate) =====
+
+class TestEscFindParser:
+    Parser = _load_parser('esc_find')
+
+    def _esc_pi(self):
+        # Four mappers, one per ESC class, mirroring the ability yaml.
+        return dict(
+            mappers=[
+                FakeMapper(source='esc1.template.name', target='esc1.ca.name', edge='issued_by'),
+                FakeMapper(source='esc2.template.name', target='esc2.ca.name', edge='issued_by'),
+                FakeMapper(source='esc3.template.name', target='esc3.ca.name', edge='issued_by'),
+                FakeMapper(source='esc4.template.name', target='esc4.ca.name', edge='issued_by'),
+            ],
+            used_facts=[],
+        )
+
+    # ---- certipy (JSON) ----
+
+    def _certipy_blob(self, vulns, template='VulnTemplate', ca='LAB-CA'):
+        return json.dumps({
+            'Certificate Templates': {
+                '0': {
+                    'Template Name': template,
+                    'Certificate Authorities': [ca],
+                    '[!] Vulnerabilities': vulns,
+                }
+            }
+        })
+
+    def test_certipy_esc1(self):
+        p = self.Parser(self._esc_pi())
+        rels = p.parse(self._certipy_blob({'ESC1': 'enrollee supplies subject'}))
+        assert len(rels) == 1
+        assert rels[0].source.trait == 'esc1.template.name'
+        assert rels[0].source.value == 'VulnTemplate'
+        assert rels[0].edge == 'issued_by'
+        assert rels[0].target.trait == 'esc1.ca.name'
+        assert rels[0].target.value == 'LAB-CA'
+
+    def test_certipy_multiple_esc_on_one_template(self):
+        # certipy reports both ESC1 and ESC4 on the same template object.
+        p = self.Parser(self._esc_pi())
+        rels = p.parse(self._certipy_blob({'ESC1': 'x', 'ESC4': 'y'}))
+        traits = sorted(r.source.trait for r in rels)
+        assert traits == ['esc1.template.name', 'esc4.template.name']
+
+    def test_certipy_missing_ca_defaults_unknown(self):
+        blob = json.dumps({
+            'Certificate Templates': {
+                '0': {'Template Name': 'T', 'Certificate Authorities': [],
+                      '[!] Vulnerabilities': {'ESC1': 'x'}}
+            }
+        })
+        p = self.Parser(self._esc_pi())
+        rels = p.parse(blob)
+        assert len(rels) == 1
+        assert rels[0].target.value == 'Unknown-CA'
+
+    def test_certipy_bare_empty_list_does_not_crash(self):
+        # Regression: certipy can emit a bare JSON list such as [] when nothing
+        # vulnerable is found. json.loads succeeds but the value has no .get;
+        # the parser must return [] instead of raising AttributeError.
+        p = self.Parser(self._esc_pi())
+        assert p.parse('[]') == []
+
+    def test_certipy_nonempty_list_does_not_crash(self):
+        p = self.Parser(self._esc_pi())
+        assert p.parse('[{"Template Name": "T"}]') == []
+
+    def test_invalid_json_and_not_certify(self):
+        p = self.Parser(self._esc_pi())
+        assert p.parse('this is not json and not a certify report') == []
+
+    def test_non_string_blob(self):
+        p = self.Parser(self._esc_pi())
+        assert p.parse(None) == []
+
+    # ---- Certify (Windows text) ----
+
+    def test_certify_esc1(self):
+        blob = (
+            '[*] Action: Find certificate templates\n\n'
+            '    CA Name                               : dc01.lab.local\\lab-CA\n'
+            '    Template Name                         : VulnUser\n'
+            '    msPKI-Certificate-Name-Flag           : ENROLLEE_SUPPLIES_SUBJECT\n'
+            '    pkiextendedkeyusage                   : Client Authentication\n'
+        )
+        p = self.Parser(self._esc_pi())
+        rels = p.parse(blob)
+        traits = {r.source.trait for r in rels}
+        assert 'esc1.template.name' in traits
+        esc1 = next(r for r in rels if r.source.trait == 'esc1.template.name')
+        assert esc1.source.value == 'VulnUser'
+        # CA printed as HOST\CA-NAME; only the CA-NAME half is emitted.
+        assert esc1.target.value == 'lab-CA'
+
+    def test_certify_any_purpose_dual_flags_esc2_and_esc3(self):
+        blob = (
+            'Vulnerable Certificates Templates :\n\n'
+            '    CA Name                               : dc01.lab.local\\lab-CA\n'
+            '    Template Name                         : AnyPurposeTmpl\n'
+            '    msPKI-Certificate-Name-Flag           : SUBJECT_ALT_REQUIRE_UPN\n'
+            '    pkiextendedkeyusage                   : Any Purpose\n'
+        )
+        p = self.Parser(self._esc_pi())
+        rels = p.parse(blob)
+        traits = {r.source.trait for r in rels}
+        assert 'esc2.template.name' in traits
+        assert 'esc3.template.name' in traits
+
+    def test_certify_esc4_lowpriv_object_control(self):
+        blob = (
+            '[*] Action: Find certificate templates\n\n'
+            '    CA Name                               : dc01.lab.local\\lab-CA\n'
+            '    Template Name                         : WeakAcl\n'
+            '    msPKI-Certificate-Name-Flag           : NONE\n'
+            '    pkiextendedkeyusage                   : Server Authentication\n'
+            '    Object Control Permissions\n'
+            '      Owner                               : LAB\\Administrator\n'
+            '      WriteOwner Principals               : LAB\\Domain Users\n'
+        )
+        p = self.Parser(self._esc_pi())
+        rels = p.parse(blob)
+        traits = {r.source.trait for r in rels}
+        assert 'esc4.template.name' in traits
+
+    def test_certify_no_vulnerable_template(self):
+        blob = (
+            '[*] Action: Find certificate templates\n\n'
+            '    CA Name                               : dc01.lab.local\\lab-CA\n'
+            '    Template Name                         : Boring\n'
+            '    msPKI-Certificate-Name-Flag           : SUBJECT_REQUIRE_DIRECTORY_PATH\n'
+            '    pkiextendedkeyusage                   : Server Authentication\n'
+        )
+        p = self.Parser(self._esc_pi())
+        assert p.parse(blob) == []
+
+
+# ===== esc_auth parser (UnPAC-the-hash) =====
+
+class TestEscAuthParser:
+    Parser = _load_parser('esc_auth')
+
+    def _auth_pi(self):
+        return dict(
+            mappers=[FakeMapper(source='domain.user.name', target='domain.user.ntlm',
+                                edge='has_hash')],
+            used_facts=[],
+        )
+
+    def test_certipy_hash(self):
+        blob = ("Got hash for 'administrator@lab.local': "
+                "aad3b435b51404eeaad3b435b51404ee:0f27eca59f6b3b8ccf3aeac813c44e6a")
+        p = self.Parser(self._auth_pi())
+        rels = p.parse(blob)
+        hash_rel = next(r for r in rels if r.edge == 'has_hash')
+        assert hash_rel.source.value == 'administrator'
+        assert hash_rel.target.value == '0f27eca59f6b3b8ccf3aeac813c44e6a'
+        assert any(r.source.trait == 'esc.owned.upn' for r in rels)
+
+    def test_rubeus_hash_lowercased(self):
+        blob = (
+            '  UserName                 :  administrator\n'
+            '  UserRealm                :  LAB.LOCAL\n'
+            '  ServiceName              :  krbtgt/LAB.LOCAL\n'
+            '    NTLM              : 0F27ECA59F6B3B8CCF3AEAC813C44E6A\n'
+        )
+        p = self.Parser(self._auth_pi())
+        rels = p.parse(blob)
+        hash_rel = next(r for r in rels if r.edge == 'has_hash')
+        assert hash_rel.source.value == 'administrator'
+        # Rubeus prints the hash uppercase; it must be normalized to match certipy.
+        assert hash_rel.target.value == '0f27eca59f6b3b8ccf3aeac813c44e6a'
+        upn = next(r for r in rels if r.source.trait == 'esc.owned.upn')
+        assert upn.source.value == 'administrator@lab.local'
+
+    def test_rubeus_hash_without_username(self):
+        blob = '    NTLM              : 0F27ECA59F6B3B8CCF3AEAC813C44E6A\n'
+        p = self.Parser(self._auth_pi())
+        rels = p.parse(blob)
+        assert len(rels) == 1
+        assert rels[0].source.trait == 'domain.user.ntlm'
+        assert rels[0].source.value == '0f27eca59f6b3b8ccf3aeac813c44e6a'
+
+    def test_no_hash(self):
+        p = self.Parser(self._auth_pi())
+        assert p.parse('PKINIT failed: KDC_ERR_CLIENT_NOT_TRUSTED') == []
+
+    def test_non_string_blob(self):
+        p = self.Parser(self._auth_pi())
+        assert p.parse(None) == []
+
+
+# ===== esc_pfx parser (capture written .pfx path) =====
+
+class TestEscPfxParser:
+    Parser = _load_parser('esc_pfx')
+
+    def _pfx_pi(self, sources=('esc.cert.pfx',)):
+        return dict(
+            mappers=[FakeMapper(source=s, target=s, edge='has') for s in sources],
+            used_facts=[],
+        )
+
+    def test_pfx_path_captured(self):
+        p = self.Parser(self._pfx_pi())
+        rels = p.parse('/tmp/adcs_esc1_VulnUser.pfx')
+        assert len(rels) == 1
+        assert rels[0].source.trait == 'esc.cert.pfx'
+        assert rels[0].source.value == '/tmp/adcs_esc1_VulnUser.pfx'
+
+    def test_non_pfx_lines_ignored(self):
+        blob = ('[*] Saving certificate and private key\n'
+                'some certipy banner line\n'
+                '/tmp/adcs_esc1_VulnUser.pfx\n')
+        p = self.Parser(self._pfx_pi())
+        rels = p.parse(blob)
+        assert len(rels) == 1
+        assert rels[0].source.value == '/tmp/adcs_esc1_VulnUser.pfx'
+
+    def test_no_pfx_line(self):
+        p = self.Parser(self._pfx_pi())
+        assert p.parse('ESC1 FAILED: no certificate issued') == []
+
+    def test_empty(self):
+        p = self.Parser(self._pfx_pi())
+        assert p.parse('') == []
+
+    def test_non_string_blob(self):
+        p = self.Parser(self._pfx_pi())
+        assert p.parse(None) == []

@@ -10,7 +10,8 @@ class Parser(BaseParser):
     Emit one source-only fact per non-empty output line.
 
     Used by the per-ESC request abilities to capture the path of a written .pfx
-    into a fact (esc.cert.pfx) that the auth ability then consumes. The request
+    into a platform-scoped fact (esc.cert.pfx.linux or esc.cert.pfx.windows, set
+    per executor in the ability YAML) that the auth ability then consumes. The request
     abilities echo the pfx path only if the file was actually created, so a
     failed request produces no fact and the auth branch simply does not fire.
     """

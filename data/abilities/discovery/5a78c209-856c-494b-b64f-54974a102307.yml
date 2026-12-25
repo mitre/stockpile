@@ -6,6 +6,8 @@
     Windows executor: Certify.exe is delivered by the Caldera payload system. The executor reads the bytes, immediately deletes the delivered file, writes to a random temp path, and runs Certify as a child process via [Diagnostics.Process]::Start() with stdout/stderr redirected to a second temp file. The temp binary is deleted after the process exits. The parent reads the output file, deletes it, and returns the content for the esc_find parser. This approach was chosen over Assembly.Load/LoadFrom because Process.Start resolves COM interop dependencies (CERTENROLLLib) and handles architecture matching natively, working correctly on both Win10 and Win11.
 
     Linux: certipy find, JSON output, same fact contract.
+
+    Tooling: Certify (Windows) and certipy (Linux) are NOT shipped with stockpile; you supply them yourself. Windows uses a precompiled x86 Certify binary delivered as a payload and run via Process.Start, so no compilation is needed. Tested with Certify v1.1.0 and certipy v5.1.0; the exact binary and its SHA256 are in docs/adcs-esc.md. On Linux the domain password is passed on the certipy command line, so it is written into the operation command and stored with the operation.
   tactic: discovery
   technique:
     attack_id: T1649
@@ -35,7 +37,7 @@
     windows:
       psh:
         command: |
-          $cwd=[IO.Directory]::GetCurrentDirectory(); $cp=Join-Path $cwd 'Certify.exe'; $cb=[IO.File]::ReadAllBytes($cp); Remove-Item $cp -Force -EA SilentlyContinue; $bf=[IO.Path]::GetTempFileName(); [IO.File]::WriteAllBytes($bf,$cb); $cb=$null; $tf=[IO.Path]::GetTempFileName(); $j=Start-Job -ScriptBlock {param([string]$bfile,[string[]]$a,[string]$tfile) $psi=New-Object Diagnostics.ProcessStartInfo($bfile,($a -join ' ')); $psi.RedirectStandardOutput=$true; $psi.RedirectStandardError=$true; $psi.UseShellExecute=$false; $psi.CreateNoWindow=$true; $proc=[Diagnostics.Process]::Start($psi); $stdout=$proc.StandardOutput.ReadToEnd(); $proc.WaitForExit(); Remove-Item $bfile -Force -EA SilentlyContinue; [IO.File]::WriteAllText($tfile,$stdout)} -ArgumentList $bf,@('find','/vulnerable','/quiet'),$tf; Wait-Job $j|Out-Null; Remove-Job $j; Remove-Item $bf -Force -EA SilentlyContinue; $out=[IO.File]::ReadAllText($tf); Remove-Item $tf -Force; $out
+          $cwd=[IO.Directory]::GetCurrentDirectory(); $cp=Join-Path $cwd 'Certify.exe'; $cb=[IO.File]::ReadAllBytes($cp); Remove-Item $cp -Force -EA SilentlyContinue; $bf=[IO.Path]::GetTempFileName(); [IO.File]::WriteAllBytes($bf,$cb); $cb=$null; $tf=[IO.Path]::GetTempFileName(); $j=Start-Job -ScriptBlock {param([string]$bfile,[string[]]$a,[string]$tfile) $psi=New-Object Diagnostics.ProcessStartInfo($bfile,($a -join ' ')); $psi.RedirectStandardOutput=$true; $psi.RedirectStandardError=$true; $psi.UseShellExecute=$false; $psi.CreateNoWindow=$true; $proc=[Diagnostics.Process]::Start($psi); $so=$proc.StandardOutput.ReadToEndAsync(); $se=$proc.StandardError.ReadToEndAsync(); $proc.WaitForExit(); $out=$so.Result; if($se.Result){ $out += "`n[stderr]`n" + $se.Result }; Remove-Item $bfile -Force -EA SilentlyContinue; [IO.File]::WriteAllText($tfile,$out)} -ArgumentList $bf,@('find','/vulnerable','/quiet'),$tf; Wait-Job $j|Out-Null; Remove-Job $j; Remove-Item $bf -Force -EA SilentlyContinue; $out=[IO.File]::ReadAllText($tf); Remove-Item $tf -Force; $out
         timeout: 300
         parsers:
           plugins.stockpile.app.parsers.esc_find:

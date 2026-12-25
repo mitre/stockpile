@@ -1,17 +1,21 @@
 ---
 
 id: 0e985571-e632-4273-a734-081df60cab4f
-name: 'ADCS Multi-ESC Sweep (ESC1-4)'
+name: 'ADCS Multi-ESC Sweep (ESC1-3)'
 description: |
-  Breadth demo. Enumerate once, then attempt every supported ESC branch
-  (ESC1-4). Each branch fires only if the enumeration found a template of that
+  Breadth demo. Enumerate once, then attempt the read-only ESC branches
+  (ESC1-3). Each branch fires only if the enumeration found a template of that
   class, so the planner self-selects the applicable paths. All successful
-  branches feed the shared UnPAC-the-hash step. ESC2/ESC4 are marked validate in
-  their ability descriptions; ESC4 modifies and restores a template.
+  branches feed the shared UnPAC-the-hash step.
+
+  ESC4 is deliberately NOT in this sweep. It rewrites a template in the domain,
+  and if the operation stops before cleanup the template is left open to abuse.
+  That belongs in a run an operator chooses on purpose, so use the dedicated
+  'ADCS ESC4 to Domain Admin' profile (with its own safety warning) for ESC4
+  rather than a breadth sweep.
 atomic_ordering:
   - 5a78c209-856c-494b-b64f-54974a102307  # Enumerate Vulnerable Certificate Templates
   - eabc40cb-d298-4a93-9c1c-d4897721dfd9  # ESC1: Request Certificate as Administrator
   - a012ff25-3388-4331-8fdb-cda6e81d7931  # ESC2: Any-Purpose On-Behalf-Of Administrator
   - 53f2175d-d16d-41c6-bce3-fb573f83ca79  # ESC3: Enrollment Agent On-Behalf-Of Administrator
-  - f33a18f2-2e34-4431-856f-dafe447bdedc  # ESC4: Reconfigure Template then Enroll
   - 991863ce-f186-421f-ad22-4980bc3ab243  # Authenticate with Certificate (UnPAC-the-Hash)

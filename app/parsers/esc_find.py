@@ -66,6 +66,11 @@ class Parser(BaseParser):
         except (ValueError, TypeError):
             self.log.warning('ADCS esc_find: output was not valid JSON and not a Certify report.')
             return relationships
+        # certipy can emit a bare JSON list (e.g. [] when nothing vulnerable was
+        # found), which json.loads parses fine but has no .get. Bail cleanly
+        # instead of raising AttributeError.
+        if not isinstance(data, dict):
+            return relationships
         templates = data.get('Certificate Templates')
         if not isinstance(templates, dict):
             return relationships
