@@ -74,6 +74,14 @@ class TestEveryAbilityFile:
                 assert os.path.splitext(payload)[0] in ability['description'], \
                     '%s is used but not shipped, and the description does not name it' % payload
 
+    def test_every_agent_file_in_a_command_is_a_payload(self):
+        """An agent saves a payload under the name that the ability lists, so a command finds no other build of the agent."""
+        builds = {name for name in AGENT_PAYLOADS if '-' in name}
+        used = {(file, build): executor.get('payloads') or [] for file in FILES for executor in find_executors(read_ability(file)).values()
+                for build in builds if re.search(re.escape(build) + r'(?![\w-])', executor.get('command') or '')}
+        assert {build for _, build in used} == builds
+        assert [(file, build) for (file, build), payloads in used.items() if build not in payloads] == []
+
     def test_every_name_is_used_once(self):
         """Caldera renames the second ability of a name."""
         names = Counter(read_ability(file)['name'] for file in FILES)
