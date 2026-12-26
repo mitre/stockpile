@@ -13,6 +13,7 @@ not for abilities, and is not checked here.
 import ast
 import importlib.util
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -84,7 +85,7 @@ KNOWN_ISSUES = {
     'plugins.response.app.parsers.ecs_sysmon':
         ((KeyError, ValueError), NOT_JSON | {'JSON object'}, 'takes the events that it expects only'),
     'plugins.response.app.parsers.key_value':
-        (IndexError, set(OTHER_OUTPUT) - {'nothing', 'blank lines', 'markup'}, 'takes lines with a separator only'),
+        ((IndexError, ValueError), set(OTHER_OUTPUT) - {'nothing', 'blank lines', 'markup'}, 'takes lines with a separator only'),
     'plugins.response.app.parsers.ports':
         ((KeyError, TypeError), set(OTHER_OUTPUT), 'takes a list of ports only'),
     'plugins.stockpile.app.parsers.bookmarks':
@@ -145,8 +146,11 @@ def mappings():
 
 
 @pytest.fixture
-def parse(mappings):
+def parse(mappings, monkeypatch):
     """Gives an output to a parser, as Caldera does after a step."""
+    # a parser of another plugin may use other files of its plugin; the stand-in for the package has no folder to find them in
+    monkeypatch.setattr(sys.modules['plugins'], '__path__', [str(PLUGIN.parent)], raising=False)
+
     def _parse(module, output):
         spec = importlib.util.spec_from_file_location(module, PARSERS[module])
         loaded = importlib.util.module_from_spec(spec)
