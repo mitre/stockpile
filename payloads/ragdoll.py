@@ -13,6 +13,7 @@ import requests
 from bs4 import BeautifulSoup
 
 REQUEST_TIMEOUT = 60
+TIMEOUT_STATUS = 124  # exit status reported when a command is stopped by its timeout (matches the coreutils `timeout` convention)
 
 
 class OperationLoop:
@@ -66,11 +67,20 @@ class OperationLoop:
         print('[+] Running instruction: %s' % i['id'])
         cmd = self._decode_bytes(i['command'])
         execution_timestamp = datetime.datetime.now().strftime('%Y-%m-%dT%H:%M:%SZ')
+        status = 0
         try:
             output = subprocess.check_output(cmd, shell=True, timeout=i['timeout'])  # nosec B602
         except subprocess.CalledProcessError as e:
-            output = e.output
-        return dict(output=self._encode_string(output.decode('utf-8', errors='ignore')), pid=os.getpid(), status=0, id=i['id'], agent_reported_time=execution_timestamp), i['sleep']
+            # The command ran and failed: report its real exit status, keep its output.
+            output, status = e.output or b'', e.returncode
+        except subprocess.TimeoutExpired as e:
+            # The command ran too long: report a timeout status and keep whatever it printed.
+            output, status = e.output or b'', TIMEOUT_STATUS
+        except Exception as e:  # nosec B110 - any other failure must still return a result, never a lost answer
+            output, status = ('%s' % e).encode(), 1
+        return dict(output=self._encode_string(output.decode('utf-8', errors='ignore')),
+                    pid=os.getpid(), status=status, id=i['id'],
+                    agent_reported_time=execution_timestamp), i['sleep']
 
     def _download_payloads(self, payloads):
         for p in payloads:

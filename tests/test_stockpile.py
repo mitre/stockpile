@@ -257,3 +257,92 @@ class TestRagdollSecurity:
                         pytest.fail(
                             f'ragdoll.py line {line}: requests.{func.attr}() missing timeout parameter'
                         )
+
+
+# ===== ragdoll: the result status must tell the truth, and no answer may be lost =====
+
+def _load_ragdoll():
+    import sys
+    import types
+    import importlib.util
+    if 'bs4' not in sys.modules:
+        stub = types.ModuleType('bs4')
+        stub.BeautifulSoup = object
+        sys.modules['bs4'] = stub
+    path = os.path.join(PAYLOADS_DIR, 'ragdoll.py')
+    spec = importlib.util.spec_from_file_location('ragdoll_under_test', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _run_instruction(execute_fn, command, timeout=30):
+    import base64
+    i = dict(id='x', command=base64.b64encode(command.encode()).decode(), timeout=timeout, sleep=0)
+    result, _sleep = execute_fn(i)
+    return result
+
+
+def _outcome_matrix():
+    """Harmless commands with their true exit status, built at run time."""
+    cases = [('exit %d' % code, code) for code in (0, 1, 3, 7, 42)]
+    cases.append(('printf ok', 0))
+    cases.append(('this_is_not_a_real_program_xyz', 127))  # /bin/sh: command not found
+    return cases
+
+
+def _check_truthful_status(execute_fn, timeout_status):
+    """The fault type: a result reported with the wrong status, or an answer
+    lost entirely. Every outcome must come back as a result whose status
+    matches what really happened."""
+    for command, expected in _outcome_matrix():
+        result = _run_instruction(execute_fn, command)
+        assert isinstance(result, dict) and 'status' in result, 'no result returned for %r' % command
+        assert result['status'] == expected, 'status %r != %r for %r' % (result['status'], expected, command)
+    # A command that overruns its timeout must still return a result.
+    result = _run_instruction(execute_fn, 'sleep 5', timeout=1)
+    assert isinstance(result, dict) and result['status'] == timeout_status, 'timeout lost its answer'
+
+
+class TestRagdollResult:
+    mod = _load_ragdoll()
+
+    def _execute(self):
+        inst = self.mod.OperationLoop.__new__(self.mod.OperationLoop)
+        return inst._execute_instruction
+
+    def test_good_command_still_reports_success(self):
+        import base64
+        result = _run_instruction(self._execute(), 'printf hi')
+        assert result['status'] == 0
+        assert base64.b64decode(result['output']).decode() == 'hi'
+
+    def test_failed_command_reports_its_real_status(self):
+        result = _run_instruction(self._execute(), 'exit 3')
+        assert result['status'] == 3
+
+    def test_timeout_returns_a_result_not_an_exception(self):
+        result = _run_instruction(self._execute(), 'sleep 5', timeout=1)
+        assert result['status'] == self.mod.TIMEOUT_STATUS
+        assert result['id'] == 'x'
+
+    def test_status_is_truthful_for_every_outcome(self):
+        _check_truthful_status(self._execute(), self.mod.TIMEOUT_STATUS)
+
+    def test_type_check_catches_an_always_success_executor(self):
+        import base64
+        import os as _os
+        import subprocess
+
+        def buggy_execute(i):
+            cmd = base64.b64decode(i['command']).decode('utf-8', 'ignore').replace('\n', '')
+            try:
+                output = subprocess.check_output(cmd, shell=True, timeout=i['timeout'])  # nosec B602
+            except subprocess.CalledProcessError as e:
+                output = e.output or b''
+            # Same fault planted in another executor: it always claims success.
+            return dict(output=base64.b64encode(output).decode(), pid=_os.getpid(),
+                        status=0, id=i['id'], agent_reported_time=''), i['sleep']
+
+        with pytest.raises(AssertionError):
+            _check_truthful_status(buggy_execute, self.mod.TIMEOUT_STATUS)
