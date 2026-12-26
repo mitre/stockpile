@@ -322,41 +322,104 @@ def _assert_untried_not_dropped(chosen, untried):
     assert chosen.ability.ability_id == untried.ability.ability_id
 
 
-def _discover_atomic_fallback_planners():
-    """Every planner that selects by probability and keeps an atomic-ordering
-    fallback, discovered from app/planners at run time (not named here)."""
+def _load_planner_from(path):
+    spec = importlib.util.spec_from_file_location('planners.%s' % path.stem, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _discover_probability_planners(planners_dir=None):
+    """Every planner that selects links by probability, discovered at run time by
+    a public signal - its constructor takes min_prob_link_success - never by the
+    names of its private methods.
+
+    For comparison, the other planners do not drop never-tried steps, so the
+    invariant below is not theirs to break: batch and look_ahead stop only when
+    core returns no more links, guided omits by design the steps that lead to no
+    goal, and buckets walks a fixed list of tactics. Only a probability planner
+    weighs a step's past and so could wrongly discard one it has never run."""
+    import inspect
+    from pathlib import Path as _Path
+    planners_dir = _Path(planners_dir) if planners_dir else (_REPO_ROOT / 'app' / 'planners')
     found = []
-    for path in sorted((_REPO_ROOT / 'app' / 'planners').glob('*.py')):
-        mod = _load_planner(path.stem)
+    for path in sorted(planners_dir.glob('*.py')):
+        if path.stem.startswith('_'):
+            continue
+        mod = _load_planner_from(path)
         cls = getattr(mod, 'LogicalPlanner', None)
-        if cls and hasattr(cls, '_get_highest_probability_link') and hasattr(cls, '_backup_atomic_ordering'):
-            found.append(cls)
+        if cls is None:
+            continue
+        try:
+            params = inspect.signature(cls.__init__).parameters
+        except (TypeError, ValueError):
+            continue
+        if 'min_prob_link_success' in params:
+            found.append((path.stem, cls))
     return found
 
 
+async def _drive_through_public_entry(planner):
+    """Run the planner from its public entry (the current state bucket) with one
+    ability that has enough failed history (low probability) and one never-tried
+    ability both available, and report the links it actually ran. This exercises
+    the real selection path, not a private method."""
+    tried_id, untried_id = 'ab-tried', 'ab-untried'
+    executor = dict(platform='linux', name='sh')
+    past = FakeOperation(
+        adversary=FakeAdversary(),
+        chain=[FakeLink(status=1, command='', used=[], executor=FakeExecutor(**executor),
+                        ability=FakeAbility(ability_id=tried_id)) for _ in range(4)],
+    )
+    planner.planning_svc.get_service.return_value.locate = AsyncMock(return_value=[past])
+    planner.operation.agents = [FakeAgent()]
+    tried = FakeLink(id='tried', command='', used=[], executor=FakeExecutor(**executor),
+                     ability=FakeAbility(ability_id=tried_id))
+    untried = FakeLink(id='untried', command='', used=[], executor=FakeExecutor(**executor),
+                       ability=FakeAbility(ability_id=untried_id))
+    planner.planning_svc.get_links = AsyncMock(return_value=[tried, untried])
+    entry = getattr(planner, planner.next_bucket)
+    await entry()
+    return planner.operation._applied, untried
+
+
+def _assert_ran_the_untried_link(applied, untried):
+    assert applied, 'planner ran no link and ended the operation, dropping the never-tried ability'
+    assert any(getattr(link, 'id', None) == untried.id for link in applied), (
+        'planner never ran the untried ability: ran %r' % [getattr(link, 'id', None) for link in applied])
+
+
+_PROBABILITY_PLANNERS = _discover_probability_planners()
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize('logical_planner_cls', _discover_atomic_fallback_planners(),
-                         ids=lambda c: c.__module__)
-async def test_probability_planners_never_drop_untried_links(logical_planner_cls):
+@pytest.mark.parametrize('name,logical_planner_cls', _PROBABILITY_PLANNERS,
+                         ids=[n for n, _ in _PROBABILITY_PLANNERS])
+async def test_probability_planners_run_untried_links_through_their_public_entry(name, logical_planner_cls):
     planner = _make_bayes_planner(logical_planner_cls)
-    chosen, untried = await _run_low_prob_untried_scenario(planner)
-    _assert_untried_not_dropped(chosen, untried)
+    applied, untried = await _drive_through_public_entry(planner)
+    _assert_ran_the_untried_link(applied, untried)
 
 
 @pytest.mark.asyncio
-async def test_type_check_catches_a_planner_that_drops_untried_links():
-    # Plant the same fault in another object of this family: a planner whose
-    # atomic fallback is dead. The run-time check above must flag it.
-    mod = _load_planner('bayes')
-
-    class _NoFallbackPlanner(mod.LogicalPlanner):
-        def _backup_atomic_ordering(self, links_insufficient_data):
-            return None
-
-    planner = _make_bayes_planner(_NoFallbackPlanner)
-    chosen, untried = await _run_low_prob_untried_scenario(planner)
+async def test_type_check_catches_a_new_planner_that_drops_untried_links(tmp_path):
+    # Plant a NEW planner file (not a subclass of the fixed one) carrying the old
+    # fault - its low-probability branch ends the operation instead of falling
+    # back to atomic ordering - then discover it at run time by the same public
+    # signal and drive it through its public entry. The check must flag it.
+    source = (_REPO_ROOT / 'app' / 'planners' / 'bayes.py').read_text()
+    faulty = source.replace(
+        'chosen_link = self._backup_atomic_ordering(links_insufficient_data)',
+        'chosen_link = None')
+    assert faulty != source, 'could not plant the fault: the fixed line was not found'
+    (tmp_path / 'rogue_planner.py').write_text(faulty)
+    discovered = _discover_probability_planners(tmp_path)
+    assert discovered, 'the planted planner was not discovered at run time'
+    _name, cls = discovered[0]
+    planner = _make_bayes_planner(cls)
+    applied, untried = await _drive_through_public_entry(planner)
     with pytest.raises(AssertionError):
-        _assert_untried_not_dropped(chosen, untried)
+        _assert_ran_the_untried_link(applied, untried)
 
 
 # ===== look_ahead planner =====
