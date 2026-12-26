@@ -152,7 +152,7 @@ class TestCaesarCipher:
         assert 'sh' in sp['darwin']
         assert 'sh' in sp['linux']
         # 'windows'/psh is supported: its decode-and-run was trialled end-to-end
-        # on a real Windows 11 host (PowerShell 5.1). See TEN-FAULTS/caesar-windows.
+        # on a real Windows 11 host (PowerShell 5.1).
         assert 'psh' in sp['windows']
 
     def test_sh_builds_a_command_that_runs(self):
