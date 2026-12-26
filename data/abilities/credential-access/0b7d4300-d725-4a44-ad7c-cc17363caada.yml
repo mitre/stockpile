@@ -26,4 +26,9 @@
     darwin:
       sh:
         command: |
-          /usr/bin/sqlite3 "file:${HOME}/Library/Application Support/Google/Chrome/Default/Login Data?immutable=1" "SELECT origin_url, username_value, length(password_value) FROM logins;"
+          db="${HOME}/Library/Application Support/Google/Chrome/Default/Login Data"
+          if [ -f "$db" ]; then
+            /usr/bin/sqlite3 "file:${db}?immutable=1" "SELECT origin_url, username_value, length(password_value) FROM logins;"
+          else
+            echo "Chrome Login Data database not found; nothing to query"
+          fi
