@@ -37,12 +37,6 @@ class TestStockpileService:
         assert svc.contact_svc is services['contact_svc']
 
     @pytest.mark.asyncio
-    async def test_splash(self):
-        svc, _ = self._make_svc()
-        result = await svc.splash(MagicMock())
-        assert result == dict()
-
-    @pytest.mark.asyncio
     async def test_dynamically_compile_with_go(self):
         svc, services = self._make_svc()
         services['file_svc'].find_file_path = AsyncMock(return_value=('stockpile', '/path/to/file'))

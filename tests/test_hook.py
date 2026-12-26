@@ -31,33 +31,7 @@ class TestHook:
         mod, _ = _load_hook(monkeypatch)
         assert mod.name == 'Stockpile'
         assert mod.description
-        assert mod.address == '/plugin/stockpile/gui'
-
-    @pytest.mark.asyncio
-    async def test_enable_registers_route(self, monkeypatch):
-        mod, svc_cls = _load_hook(monkeypatch)
-        mock_svc_instance = MagicMock()
-        mock_svc_instance.data_svc = MagicMock()
-        mock_svc_instance.data_svc.store = AsyncMock()
-        svc_cls.return_value = mock_svc_instance
-
-        app_svc = MagicMock()
-        app_svc.application.router.add_route = MagicMock()
-
-        file_svc = AsyncMock()
-        file_svc.add_special_payload = AsyncMock()
-
-        services = MagicMock()
-        services.get = MagicMock(side_effect=lambda k: {
-            'app_svc': app_svc,
-            'file_svc': file_svc,
-        }.get(k, MagicMock()))
-
-        await mod.enable(services)
-
-        app_svc.application.router.add_route.assert_called_once_with(
-            'GET', '/plugin/stockpile/gui', mock_svc_instance.splash)
-        file_svc.add_special_payload.assert_awaited_once()
+        assert mod.address is None
 
     @pytest.mark.asyncio
     async def test_enable_stores_obfuscators(self, monkeypatch):

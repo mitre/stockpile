@@ -4,13 +4,12 @@ from plugins.stockpile.app.stockpile_svc import StockpileService
 
 name = 'Stockpile'
 description = 'A stockpile of abilities, adversaries, payloads and planners'
-address = '/plugin/stockpile/gui'
+address = None
 access = BaseWorld.Access.APP
 
 
 async def enable(services):
     stockpile_svc = StockpileService(services)
-    services.get('app_svc').application.router.add_route('GET', '/plugin/stockpile/gui', stockpile_svc.splash)
     await services.get('file_svc').add_special_payload('.donut', 'plugins.stockpile.app.donut.donut_handler')
     await stockpile_svc.data_svc.store(
         Obfuscator(name='base64jumble',

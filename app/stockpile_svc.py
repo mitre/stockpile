@@ -1,7 +1,6 @@
 import glob
 
 from shutil import which
-from aiohttp_jinja2 import template
 
 from app.utility.base_service import BaseService
 
@@ -14,10 +13,6 @@ class StockpileService(BaseService):
         self.data_svc = services.get('data_svc')
         self.contact_svc = services.get('contact_svc')
         self.log = self.add_service('stockpile_svc', self)
-
-    @template('stockpile.html')
-    async def splash(self, request):
-        return dict()
 
     async def dynamically_compile(self, headers):
         name, platform = headers.get('file'), headers.get('platform')

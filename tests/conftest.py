@@ -328,13 +328,6 @@ def _install_caldera_shims():
     modules_to_shim['app.utility.base_planning_svc'] = _make_mod(
         'app.utility.base_planning_svc', BasePlanningService=_BasePlanningService)
 
-    # aiohttp / jinja shims
-    def _template_decorator(name):
-        def decorator(fn):
-            return fn
-        return decorator
-    modules_to_shim['aiohttp_jinja2'] = _make_mod('aiohttp_jinja2', template=_template_decorator)
-
     # 'plugins' package hierarchy for requirement imports
     modules_to_shim['plugins'] = _make_mod('plugins')
     modules_to_shim['plugins.stockpile'] = _make_mod('plugins.stockpile')
