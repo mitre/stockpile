@@ -13,7 +13,14 @@ import requests
 from bs4 import BeautifulSoup
 
 REQUEST_TIMEOUT = 60
-TIMEOUT_STATUS = 124  # exit status reported when a command is stopped by its timeout (matches the coreutils `timeout` convention)
+# Result status values the Caldera server accepts (see the states map in
+# app/objects/secondclass/c_link.py): 0 success, 1 error, 124 timeout. Any other
+# number is not a status the server knows; the real process exit code travels
+# separately in `exit_code`, the same way the sandcat agent reports it.
+SUCCESS_STATUS = 0
+ERROR_STATUS = 1
+TIMEOUT_STATUS = 124  # matches the coreutils `timeout` convention
+ERROR_EXIT_CODE = -1  # used when there is no real process exit code (mirrors sandcat)
 
 
 class OperationLoop:
@@ -33,16 +40,23 @@ class OperationLoop:
         print('[*] Sending beacon for %s' % self.profile.get('paw', 'unknown'))
         while True:
             try:
-                beacon = self._send_beacon()
-                self.profile['results'].clear()
-                instructions = self._next_instructions(beacon=beacon)
-                sleep = self._handle_instructions(instructions)
-                time.sleep(sleep)
+                self._run_once()
             except Exception as e:
                 print('[-] Operation loop error: %s' % e)
                 time.sleep(30)
 
     """ PRIVATE """
+
+    def _run_once(self):
+        beacon = self._send_beacon()
+        # Only drop the results the server actually accepted: a non-200 answer (or
+        # no answer at all) keeps them so the next beacon can send them again,
+        # instead of clearing them unconditionally and losing them.
+        if getattr(beacon, 'status_code', None) == 200:
+            self.profile['results'].clear()
+        instructions = self._next_instructions(beacon=beacon)
+        sleep = self._handle_instructions(instructions)
+        time.sleep(sleep)
 
     def _handle_instructions(self, instructions):
         self.profile['paw'] = instructions['paw']
@@ -67,27 +81,34 @@ class OperationLoop:
         print('[+] Running instruction: %s' % i['id'])
         cmd = self._decode_bytes(i['command'])
         execution_timestamp = datetime.datetime.now().strftime('%Y-%m-%dT%H:%M:%SZ')
-        status = 0
+        status, exit_code = SUCCESS_STATUS, 0
         try:
             output = subprocess.check_output(cmd, shell=True, timeout=i['timeout'])  # nosec B602
         except subprocess.CalledProcessError as e:
-            # The command ran and failed: report its real exit status, keep its output.
-            output, status = e.output or b'', e.returncode
+            # The command ran and failed: the server only accepts a fixed set of
+            # status values, so report ERROR and carry the real exit code separately.
+            output, status, exit_code = e.output or b'', ERROR_STATUS, e.returncode
         except subprocess.TimeoutExpired as e:
             # The command ran too long: report a timeout status and keep whatever it printed.
-            output, status = e.output or b'', TIMEOUT_STATUS
+            output, status, exit_code = e.output or b'', TIMEOUT_STATUS, ''
         except Exception as e:  # nosec B110 - any other failure must still return a result, never a lost answer
-            output, status = ('%s' % e).encode(), 1
+            output, status, exit_code = ('%s' % e).encode(), ERROR_STATUS, ERROR_EXIT_CODE
         return dict(output=self._encode_string(output.decode('utf-8', errors='ignore')),
-                    pid=os.getpid(), status=status, id=i['id'],
+                    pid=os.getpid(), status=status, exit_code=str(exit_code), id=i['id'],
                     agent_reported_time=execution_timestamp), i['sleep']
 
     def _download_payloads(self, payloads):
         for p in payloads:
-            r = requests.get(self.file_download_url, headers={'file': p}, timeout=REQUEST_TIMEOUT)
-            with open(r.headers['FILENAME'], 'w') as fh:
-                fh.write(r.content.decode('utf-8'))
-            os.chmod(r.headers['FILENAME'], stat.S_IXUSR ^ stat.S_IRUSR ^ stat.S_IWUSR ^ stat.S_IRGRP ^ stat.S_IWGRP)
+            try:
+                r = requests.get(self.file_download_url, headers={'file': p}, timeout=REQUEST_TIMEOUT)
+                filename = r.headers.get('FILENAME') or p
+                with open(filename, 'wb') as fh:
+                    fh.write(r.content)
+                os.chmod(filename, stat.S_IXUSR ^ stat.S_IRUSR ^ stat.S_IWUSR ^ stat.S_IRGRP ^ stat.S_IWGRP)
+            except Exception as e:  # nosec B110 - a payload we cannot fetch or save must not
+                # abort the beacon: the instruction that needs it fails loudly, the
+                # other instructions still run, and no result is lost.
+                print('[-] Could not download payload %s: %s' % (p, e))
 
     @staticmethod
     def _decode_bytes(s):

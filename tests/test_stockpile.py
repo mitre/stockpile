@@ -259,21 +259,49 @@ class TestRagdollSecurity:
                         )
 
 
-# ===== ragdoll: the result status must tell the truth, and no answer may be lost =====
+# ===== ragdoll: the result status must be one the server accepts, and the loop
+# must never lose an answer =====
+
 
 def _load_ragdoll():
     import sys
     import types
     import importlib.util
-    if 'bs4' not in sys.modules:
+    added_bs4 = 'bs4' not in sys.modules
+    if added_bs4:
         stub = types.ModuleType('bs4')
         stub.BeautifulSoup = object
         sys.modules['bs4'] = stub
-    path = os.path.join(PAYLOADS_DIR, 'ragdoll.py')
-    spec = importlib.util.spec_from_file_location('ragdoll_under_test', path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    try:
+        path = os.path.join(PAYLOADS_DIR, 'ragdoll.py')
+        spec = importlib.util.spec_from_file_location('ragdoll_under_test', path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    finally:
+        # Do not leave a fake bs4 behind for other tests.
+        if added_bs4:
+            sys.modules.pop('bs4', None)
     return mod
+
+
+def _core_status_values():
+    """The status values the Caldera server accepts, read from core's own source
+    at run time when the plugin runs inside the joined core. The test env shims
+    the Link class, so the file is parsed rather than imported. Returns None when
+    core is not alongside (a standalone plugin checkout)."""
+    import re
+    here = os.path.abspath(os.path.dirname(__file__))
+    for _ in range(6):
+        candidate = os.path.join(here, 'app', 'objects', 'secondclass', 'c_link.py')
+        if os.path.isfile(candidate):
+            with open(candidate, encoding='utf-8') as fh:
+                source = fh.read()
+            match = re.search(r'def states\(self\):.*?return dict\((.*?)\)', source, re.DOTALL)
+            if match:
+                return set(int(n) for n in re.findall(r'=\s*(-?\d+)', match.group(1)))
+            return None
+        here = os.path.dirname(here)
+    return None
 
 
 def _run_instruction(execute_fn, command, timeout=30):
@@ -283,25 +311,82 @@ def _run_instruction(execute_fn, command, timeout=30):
     return result
 
 
-def _outcome_matrix():
-    """Harmless commands with their true exit status, built at run time."""
-    cases = [('exit %d' % code, code) for code in (0, 1, 3, 7, 42)]
-    cases.append(('printf ok', 0))
-    cases.append(('this_is_not_a_real_program_xyz', 127))  # /bin/sh: command not found
-    return cases
+def _outcome_matrix(mod):
+    """Harmless commands with the status the server should see and the real exit
+    code it should carry, built at run time."""
+    return [
+        ('printf ok', mod.SUCCESS_STATUS, 0),
+        ('exit 0', mod.SUCCESS_STATUS, 0),
+        ('exit 1', mod.ERROR_STATUS, 1),
+        ('exit 3', mod.ERROR_STATUS, 3),
+        ('exit 42', mod.ERROR_STATUS, 42),
+        ('this_is_not_a_real_program_xyz', mod.ERROR_STATUS, 127),  # /bin/sh: command not found
+    ]
 
 
-def _check_truthful_status(execute_fn, timeout_status):
-    """The fault type: a result reported with the wrong status, or an answer
-    lost entirely. Every outcome must come back as a result whose status
-    matches what really happened."""
-    for command, expected in _outcome_matrix():
+def _check_truthful_status(mod, execute_fn):
+    """The fault type: a result reported with a status the server cannot read, or
+    with the wrong status, or an answer lost entirely. Every outcome must come
+    back as a result whose status is one the server accepts and matches what
+    really happened, with the real exit code carried alongside."""
+    accepted = {mod.SUCCESS_STATUS, mod.ERROR_STATUS, mod.TIMEOUT_STATUS}
+    core = _core_status_values()
+    if core is not None:
+        assert accepted <= core, 'ragdoll reports statuses the server does not accept: %r' % (accepted - core)
+    for command, status, exit_code in _outcome_matrix(mod):
         result = _run_instruction(execute_fn, command)
         assert isinstance(result, dict) and 'status' in result, 'no result returned for %r' % command
-        assert result['status'] == expected, 'status %r != %r for %r' % (result['status'], expected, command)
+        assert result['status'] in accepted, (
+            'status %r for %r is not one the server accepts' % (result['status'], command))
+        assert result['status'] == status, 'status %r != %r for %r' % (result['status'], status, command)
+        assert str(result.get('exit_code', '')) == str(exit_code), (
+            'exit_code %r != %r for %r' % (result.get('exit_code'), exit_code, command))
     # A command that overruns its timeout must still return a result.
     result = _run_instruction(execute_fn, 'sleep 5', timeout=1)
-    assert isinstance(result, dict) and result['status'] == timeout_status, 'timeout lost its answer'
+    assert isinstance(result, dict) and result['status'] == mod.TIMEOUT_STATUS, 'timeout lost its answer'
+
+
+# ----- driving the instruction loop: no answer may be lost -----
+
+def _make_loop(mod, cls=None, server='http://127.0.0.1:0/weather'):
+    cls = cls or mod.OperationLoop
+    loop = cls.__new__(cls)
+    loop.profile = dict(paw='p', results=[])
+    loop.file_download_endpoint = '/file/download'
+    loop.file_download_url = server.split('/weather')[0] + loop.file_download_endpoint
+    return loop
+
+
+def _instruction(cmd, iid, payloads=None, timeout=30):
+    import base64
+    return dict(id=iid, command=base64.b64encode(cmd.encode()).decode(),
+                timeout=timeout, sleep=0, payloads=payloads or [])
+
+
+def _beacon_instructions(instrs, sleep=0):
+    import json
+    return dict(paw='p', sleep=sleep, instructions=json.dumps([json.dumps(i) for i in instrs]))
+
+
+def _assert_no_answer_lost(mod, loop, instrs, response):
+    """Drive the real instruction loop with a misbehaving file server and require
+    that every instruction still produces a result (none dropped)."""
+    from unittest.mock import patch
+    with patch('requests.get', return_value=response), patch('time.sleep'), patch('os.chmod'):
+        try:
+            loop._handle_instructions(_beacon_instructions(instrs))
+        except Exception as e:
+            raise AssertionError('the beacon loop aborted and lost answers: %r' % e)
+    got = [r['id'] for r in loop.profile['results']]
+    assert got == [i['id'] for i in instrs], 'answers lost: got %r, expected %r' % (got, [i['id'] for i in instrs])
+
+
+class _BadFileServer:
+    """A /file/download response with no FILENAME header and a non-text body -
+    the two ways a payload download used to abort the whole beacon."""
+    status_code = 200
+    headers = {}
+    content = b'\xff\xfe\x00not-utf8-binary'
 
 
 class TestRagdollResult:
@@ -314,12 +399,14 @@ class TestRagdollResult:
     def test_good_command_still_reports_success(self):
         import base64
         result = _run_instruction(self._execute(), 'printf hi')
-        assert result['status'] == 0
+        assert result['status'] == self.mod.SUCCESS_STATUS
         assert base64.b64decode(result['output']).decode() == 'hi'
+        assert str(result['exit_code']) == '0'
 
-    def test_failed_command_reports_its_real_status(self):
+    def test_failed_command_reports_error_status_and_real_exit_code(self):
         result = _run_instruction(self._execute(), 'exit 3')
-        assert result['status'] == 3
+        assert result['status'] == self.mod.ERROR_STATUS
+        assert str(result['exit_code']) == '3'
 
     def test_timeout_returns_a_result_not_an_exception(self):
         result = _run_instruction(self._execute(), 'sleep 5', timeout=1)
@@ -327,7 +414,7 @@ class TestRagdollResult:
         assert result['id'] == 'x'
 
     def test_status_is_truthful_for_every_outcome(self):
-        _check_truthful_status(self._execute(), self.mod.TIMEOUT_STATUS)
+        _check_truthful_status(self.mod, self._execute())
 
     def test_type_check_catches_an_always_success_executor(self):
         import base64
@@ -340,9 +427,90 @@ class TestRagdollResult:
                 output = subprocess.check_output(cmd, shell=True, timeout=i['timeout'])  # nosec B602
             except subprocess.CalledProcessError as e:
                 output = e.output or b''
-            # Same fault planted in another executor: it always claims success.
+            # Same fault planted in another executor: it always claims success and
+            # sends the raw exit code as the status.
             return dict(output=base64.b64encode(output).decode(), pid=_os.getpid(),
                         status=0, id=i['id'], agent_reported_time=''), i['sleep']
 
         with pytest.raises(AssertionError):
-            _check_truthful_status(buggy_execute, self.mod.TIMEOUT_STATUS)
+            _check_truthful_status(self.mod, buggy_execute)
+
+    def test_type_check_catches_a_raw_exit_code_sent_as_status(self):
+        import base64
+        import os as _os
+        import subprocess
+
+        def buggy_execute(i):
+            cmd = base64.b64decode(i['command']).decode('utf-8', 'ignore').replace('\n', '')
+            status = 0
+            try:
+                output = subprocess.check_output(cmd, shell=True, timeout=i['timeout'])  # nosec B602
+            except subprocess.CalledProcessError as e:
+                output, status = e.output or b'', e.returncode  # the reader's fault: a raw exit code the server cannot read
+            return dict(output=base64.b64encode(output).decode(), pid=_os.getpid(),
+                        status=status, id=i['id'], agent_reported_time=''), i['sleep']
+
+        with pytest.raises(AssertionError):
+            _check_truthful_status(self.mod, buggy_execute)
+
+    def test_no_answer_lost_when_a_payload_misbehaves(self):
+        instrs = [_instruction('printf a', 'i1', payloads=['needed.sh']),
+                  _instruction('printf b', 'i2')]
+        loop = _make_loop(self.mod)
+        import os as _os
+        cwd = _os.getcwd()
+        import tempfile
+        tmp = tempfile.mkdtemp()
+        try:
+            _os.chdir(tmp)
+            _assert_no_answer_lost(self.mod, loop, instrs, _BadFileServer())
+        finally:
+            _os.chdir(cwd)
+
+    def test_type_check_catches_a_loop_that_aborts_on_a_bad_payload(self):
+        import requests
+
+        class _OldDownloadLoop(self.mod.OperationLoop):
+            # The pre-fix behaviour: a missing FILENAME header or a non-text body
+            # raises and aborts the whole beacon, losing later answers.
+            def _download_payloads(self, payloads):
+                for p in payloads:
+                    r = requests.get(self.file_download_url, headers={'file': p}, timeout=1)
+                    with open(r.headers['FILENAME'], 'w') as fh:
+                        fh.write(r.content.decode('utf-8'))
+
+        instrs = [_instruction('printf a', 'i1', payloads=['needed.sh']),
+                  _instruction('printf b', 'i2')]
+        loop = _make_loop(self.mod, cls=_OldDownloadLoop)
+        with pytest.raises(AssertionError):
+            _assert_no_answer_lost(self.mod, loop, instrs, _BadFileServer())
+
+    def test_results_are_kept_until_the_server_accepts_them(self):
+        from unittest.mock import patch
+        loop = _make_loop(self.mod)
+        loop.profile['results'] = [dict(id='unsent')]
+
+        class _Rejected:
+            status_code = 500
+            content = b'<html></html>'
+
+        with patch.object(self.mod.OperationLoop, '_send_beacon', return_value=_Rejected()), \
+             patch.object(self.mod.OperationLoop, '_next_instructions', return_value=_beacon_instructions([])), \
+             patch('time.sleep'):
+            loop._run_once()
+        assert loop.profile['results'] == [dict(id='unsent')], 'results dropped before the server accepted them'
+
+    def test_results_are_cleared_once_the_server_accepts_them(self):
+        from unittest.mock import patch
+        loop = _make_loop(self.mod)
+        loop.profile['results'] = [dict(id='sent')]
+
+        class _Accepted:
+            status_code = 200
+            content = b'<html></html>'
+
+        with patch.object(self.mod.OperationLoop, '_send_beacon', return_value=_Accepted()), \
+             patch.object(self.mod.OperationLoop, '_next_instructions', return_value=_beacon_instructions([])), \
+             patch('time.sleep'):
+            loop._run_once()
+        assert loop.profile['results'] == [], 'accepted results were not cleared'
