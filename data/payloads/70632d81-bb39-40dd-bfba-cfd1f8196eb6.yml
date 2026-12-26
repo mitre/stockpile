@@ -36,10 +36,10 @@ standard_payloads:
     id: 33b38fbf-5897-4021-9f27-9ae3f3f24c12
   file_search.ps1:
     description: Script to look for sensitive keywords within files and directories, in PowerShell
-    id: f012b299-eb3f-4aa0-8ba1-1c0159c35fc
+    id: f012b299-eb3f-4aa0-8ba1-1c0159c35fc7
   file_search.sh:
     description: Script to look for sensitive keywords within files and directories, in Bash
-    id: f012b299-eb3f-4aa0-8ba1-1c0159c35fc
+    id: 5240aa99-5ff4-453f-b2a5-07ab9b929b93
   invoke-mimi.ps1.xored:
     description: Invoke katz script
     id: c1e0dda5-1f10-4895-a963-261404bae5f8
