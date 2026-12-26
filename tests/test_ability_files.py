@@ -69,7 +69,10 @@ class TestEveryAbilityFile:
             assert system in ('windows', 'linux', 'darwin') and re.fullmatch(r'\w+', name)
             assert executor.get('command') or executor.get('cleanup') or \
                 executor.get('code') and executor.get('language') and executor.get('build_target'), 'there is nothing to run'
-            assert set(executor.get('payloads') or []) <= find_payloads() | AGENT_PAYLOADS
+            for payload in set(executor.get('payloads') or []) - find_payloads() - AGENT_PAYLOADS:
+                # A tool the user supplies is not shipped with the plugin; the ability names it so the user knows to bring it.
+                assert os.path.splitext(payload)[0] in ability['description'], \
+                    '%s is used but not shipped, and the description does not name it' % payload
 
     def test_every_name_is_used_once(self):
         """Caldera renames the second ability of a name."""
