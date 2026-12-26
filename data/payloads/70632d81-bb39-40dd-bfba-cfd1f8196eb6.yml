@@ -22,8 +22,11 @@ standard_payloads:
     description: Invoke reflective PE injection script
     id: 37e61603-fb0a-48c4-ae9b-f6542c6b1221
     xored: true
+  basic_scanner.ps1:
+    description: Script that runs TCP port scanning, Ping Sweeps
+    id: cde72b9f-67c6-461d-a28f-af0228ea17b7
   bookmark.scpt:
-    description: Unknown
+    description: Applescript that sets Bookmarks folder, and sets URL
     id: c354cac4-ac7c-4512-8a52-5faf880883bf
   debugger.dll:
     description: DLL versions of the minidump.go binary for reflective injection
@@ -31,6 +34,12 @@ standard_payloads:
   debugger.exe:
     description: Modified cmd.exe with a Bit-flipped to maintain signature and change hash
     id: 33b38fbf-5897-4021-9f27-9ae3f3f24c12
+  file_search.ps1:
+    description: Script to look for sensitive keywords within files and directories, in PowerShell
+    id: f012b299-eb3f-4aa0-8ba1-1c0159c35fc
+  file_search.sh:
+    description: Script to look for sensitive keywords within files and directories, in Bash
+    id: f012b299-eb3f-4aa0-8ba1-1c0159c35fc
   invoke-mimi.ps1.xored:
     description: Invoke katz script
     id: c1e0dda5-1f10-4895-a963-261404bae5f8
