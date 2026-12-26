@@ -221,7 +221,10 @@ class LogicalPlanner:
                 self.log.debug(
                     f"Skipping {len(link_probability_success)} link(s) with insufficient likelihood of success"
                 )
-            chosen_link = None
+            # Only links with sufficient data but low probability are dropped.
+            # Links with insufficient data have not been tried, so they still
+            # fall back to atomic ordering instead of ending the operation.
+            chosen_link = self._backup_atomic_ordering(links_insufficient_data)
 
         return chosen_link
 

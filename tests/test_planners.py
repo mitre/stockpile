@@ -273,6 +273,91 @@ class TestBayesPlanner:
     def test_update_after_links_constant(self):
         assert self.Mod.UPDATE_AFTER_LINKS == 10
 
+    @pytest.mark.asyncio
+    async def test_untried_links_run_when_best_known_link_is_low_probability(self):
+        # Case test for the bayes early-exit fault: the one ability with enough
+        # history has a low success chance, and a never-tried ability is still
+        # available by atomic ordering. The docstring promises the untried link
+        # runs; the pre-fix planner returned None and ended the operation.
+        planner = _make_bayes_planner(self.Mod.LogicalPlanner)
+        chosen, untried = await _run_low_prob_untried_scenario(planner)
+        _assert_untried_not_dropped(chosen, untried)
+
+
+# ===== bayes early-exit: find the planners at run time and check the type =====
+
+def _make_bayes_planner(logical_planner_cls):
+    adversary = FakeAdversary(atomic_ordering=['ab-tried', 'ab-untried'])
+    planning_svc = MagicMock()
+    planning_svc.log = MagicMock()
+    return logical_planner_cls(
+        operation=FakeOperation(adversary=adversary),
+        planning_svc=planning_svc,
+        min_prob_link_success=0.49,
+        min_link_data=3,
+    )
+
+
+async def _run_low_prob_untried_scenario(planner):
+    """Give the planner one ability with enough failed history (low probability)
+    and one never-tried ability, then ask it to choose. Returns (chosen, untried)."""
+    tried_id, untried_id = 'ab-tried', 'ab-untried'
+    executor = dict(platform='linux', name='sh')
+    past = FakeOperation(
+        adversary=FakeAdversary(),
+        chain=[FakeLink(status=1, command='', used=[], executor=FakeExecutor(**executor),
+                        ability=FakeAbility(ability_id=tried_id)) for _ in range(4)],
+    )
+    planner.matrix_past_links = await planner._build_past_links_matrix([past])
+    tried = FakeLink(command='', used=[], executor=FakeExecutor(**executor),
+                     ability=FakeAbility(ability_id=tried_id))
+    untried = FakeLink(command='', used=[], executor=FakeExecutor(**executor),
+                       ability=FakeAbility(ability_id=untried_id))
+    chosen = await planner._get_highest_probability_link([tried, untried])
+    return chosen, untried
+
+
+def _assert_untried_not_dropped(chosen, untried):
+    assert chosen is not None, 'planner dropped never-tried links and ended the operation'
+    assert chosen.ability.ability_id == untried.ability.ability_id
+
+
+def _discover_atomic_fallback_planners():
+    """Every planner that selects by probability and keeps an atomic-ordering
+    fallback, discovered from app/planners at run time (not named here)."""
+    found = []
+    for path in sorted((_REPO_ROOT / 'app' / 'planners').glob('*.py')):
+        mod = _load_planner(path.stem)
+        cls = getattr(mod, 'LogicalPlanner', None)
+        if cls and hasattr(cls, '_get_highest_probability_link') and hasattr(cls, '_backup_atomic_ordering'):
+            found.append(cls)
+    return found
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('logical_planner_cls', _discover_atomic_fallback_planners(),
+                         ids=lambda c: c.__module__)
+async def test_probability_planners_never_drop_untried_links(logical_planner_cls):
+    planner = _make_bayes_planner(logical_planner_cls)
+    chosen, untried = await _run_low_prob_untried_scenario(planner)
+    _assert_untried_not_dropped(chosen, untried)
+
+
+@pytest.mark.asyncio
+async def test_type_check_catches_a_planner_that_drops_untried_links():
+    # Plant the same fault in another object of this family: a planner whose
+    # atomic fallback is dead. The run-time check above must flag it.
+    mod = _load_planner('bayes')
+
+    class _NoFallbackPlanner(mod.LogicalPlanner):
+        def _backup_atomic_ordering(self, links_insufficient_data):
+            return None
+
+    planner = _make_bayes_planner(_NoFallbackPlanner)
+    chosen, untried = await _run_low_prob_untried_scenario(planner)
+    with pytest.raises(AssertionError):
+        _assert_untried_not_dropped(chosen, untried)
+
 
 # ===== look_ahead planner =====
 
