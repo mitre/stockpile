@@ -11,12 +11,10 @@ class Obfuscation(BaseObfuscator):
 
     @property
     def supported_platforms(self):
-        # 'windows'/psh is intentionally absent: the PowerShell executor cannot
-        # be exercised on the project's build machines, so this obfuscator
-        # claims only the platforms it is tested on.
         return dict(
             darwin=['sh'],
-            linux=['sh']
+            linux=['sh'],
+            windows=['psh']
         )
 
     """ EXECUTORS """
@@ -36,8 +34,21 @@ class Obfuscation(BaseObfuscator):
             self._sh_single_quote(plain_alphabet))
 
     def psh(self, link):
-        raise NotImplementedError(
-            'caesar cipher has no verified PowerShell executor; windows is not a supported platform.')
+        plaintext = self.decode_bytes(link.command)
+        shift = randint(1, ALPHABET_SIZE - 1)  # nosec B311
+        ciphertext = self._encipher(plaintext, shift)
+        quoted = self._psh_single_quote(ciphertext)
+        # Shift each ASCII letter back by `shift` (wrapping within its own case,
+        # normalised so PowerShell's signed % never yields a negative index) and
+        # run the decoded command with Invoke-Expression. Non-letters pass through.
+        return (
+            '$s=' + str(shift) + ';'
+            '$d=-join (' + quoted + ').ToCharArray().ForEach({'
+            '$c=[int]$_;'
+            'if ($c -ge 97 -and $c -le 122) { [char](97 + ((($c - 97 - $s) % 26 + 26) % 26)) }'
+            'elseif ($c -ge 65 -and $c -le 90) { [char](65 + ((($c - 65 - $s) % 26 + 26) % 26)) }'
+            'else { [char]$c }});'
+            'Invoke-Expression $d')
 
     """ PRIVATE """
 
@@ -53,3 +64,7 @@ class Obfuscation(BaseObfuscator):
     @staticmethod
     def _sh_single_quote(s):
         return "'" + s.replace("'", "'\\''") + "'"
+
+    @staticmethod
+    def _psh_single_quote(s):
+        return "'" + s.replace("'", "''") + "'"

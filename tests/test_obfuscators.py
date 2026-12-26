@@ -147,12 +147,13 @@ class TestCaesarCipher:
     def test_supported_platforms(self):
         o = self.Cls()
         sp = o.supported_platforms
-        # 'windows' is removed: the PowerShell path could never be tried there.
-        assert 'windows' not in sp
         assert 'darwin' in sp
         assert 'linux' in sp
         assert 'sh' in sp['darwin']
         assert 'sh' in sp['linux']
+        # 'windows'/psh is supported: its decode-and-run was trialled end-to-end
+        # on a real Windows 11 host (PowerShell 5.1). See TEN-FAULTS/caesar-windows.
+        assert 'psh' in sp['windows']
 
     def test_sh_builds_a_command_that_runs(self):
         o = self.Cls()
@@ -185,11 +186,15 @@ class TestCaesarCipher:
             back = o._encipher(enciphered, 26 - shift)
             assert back == plain
 
-    def test_psh_has_no_verified_executor(self):
+    def test_psh_builds_a_command_that_runs(self):
         o = self.Cls()
-        link = _make_link('whoami')
-        with pytest.raises(NotImplementedError):
-            o.psh(link)
+        result = o.psh(_make_link('whoami'))
+        # It un-shifts the cipher in PowerShell and runs the result with
+        # Invoke-Expression; it never emits the plaintext or merely prints it.
+        assert 'Invoke-Expression' in result
+        assert 'ToCharArray' in result
+        assert 'Write-Output' not in result
+        assert 'whoami' not in result  # the plaintext is enciphered, not sent in the clear
 
 
 # ===== steganography =====
