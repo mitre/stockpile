@@ -2,6 +2,9 @@
 
 import base64
 import importlib.util
+import shutil
+import subprocess
+import types
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -144,61 +147,24 @@ class TestCaesarCipher:
     def test_supported_platforms(self):
         o = self.Cls()
         sp = o.supported_platforms
-        assert 'windows' in sp
+        # 'windows' was removed: the PowerShell path could never be tried there.
+        assert 'windows' not in sp
         assert 'darwin' in sp
         assert 'linux' in sp
+        assert 'sh' in sp['darwin']
+        assert 'sh' in sp['linux']
 
-    def test_apply_cipher_shifts(self):
-        o = self.Cls()
-        encrypted, shift = o._apply_cipher('abc', bounds=26)
-        assert shift >= 1
-        assert shift <= 26
-        # Decrypt
-        decrypted = ''.join([chr(ord(c) - shift) for c in encrypted])
-        assert decrypted == 'abc'
-
-    def test_apply_cipher_non_alpha_unchanged(self):
-        o = self.Cls()
-        encrypted, shift = o._apply_cipher('a1b!c', bounds=26)
-        assert encrypted[1] == '1'
-        assert encrypted[3] == '!'
-
-    def test_psh_output(self):
+    def test_sh_refuses_instead_of_a_no_op_success(self):
         o = self.Cls()
         link = _make_link('whoami')
-        result = o.psh(link)
-        assert '$encrypted' in result
-        assert '$cmd' in result
+        with pytest.raises(NotImplementedError):
+            o.sh(link)
 
-    def test_sh_output(self):
+    def test_psh_refuses_instead_of_a_no_op_success(self):
         o = self.Cls()
         link = _make_link('whoami')
-        result = o.sh(link)
-        assert 'chr' in result
-        assert 'ord' in result
-
-    def test_cipher_roundtrip(self):
-        """The cipher shifts alpha chars by a random amount; verify we can reverse it.
-        Note: the cipher can shift chars outside the a-z/A-Z range, so we must
-        use the same alpha-only condition used in the cipher itself."""
-        o = self.Cls()
-        original = 'HelloWorld'
-        encrypted, shift = o._apply_cipher(original)
-        # The original cipher only shifts .isalpha() chars, so the encrypted
-        # chars may no longer be alpha. Reverse by subtracting shift from
-        # every character that was originally alpha.
-        decrypted = []
-        for orig_c, enc_c in zip(original, encrypted):
-            if orig_c.isalpha():
-                decrypted.append(chr(ord(enc_c) - shift))
-            else:
-                decrypted.append(enc_c)
-        assert ''.join(decrypted) == original
-
-    def test_empty_string(self):
-        o = self.Cls()
-        encrypted, shift = o._apply_cipher('')
-        assert encrypted == ''
+        with pytest.raises(NotImplementedError):
+            o.psh(link)
 
 
 # ===== steganography =====
@@ -243,3 +209,102 @@ class TestSteganography:
         with patch.object(builtins, 'open', m):
             result = o.sh(link)
         assert 'curl' in result
+
+
+# ===== type test: every obfuscator either reproduces the command or refuses =====
+#
+# The caesar-cipher fault was an obfuscator that emitted a command which only
+# printed the decoded text and never ran it, yet the step was reported as a
+# success. The invariant below holds for any obfuscator found at run time: its
+# output, run in this Mac's shells with a harmless command, must reproduce that
+# command's stdout and exit code, or it must refuse (raise) / fail loudly. It
+# must never exit 0 without actually running the command.
+
+_MARKER = 'caldera_ok_marker'
+_NETWORK_HINTS = ('curl', 'wget', 'Invoke-WebRequest', 'http://', 'https://')
+_HARMLESS_CASES = [('printf ' + _MARKER, _MARKER, 0), ('exit 7', '', 7)]
+
+
+def _available_shells():
+    return [p for p in (shutil.which(s) for s in ('sh', 'bash', 'dash', 'zsh')) if p]
+
+
+def _discover_obfuscator_names():
+    return [p.stem for p in sorted((_REPO_ROOT / 'app' / 'obfuscators').glob('*.py'))
+            if not p.stem.startswith('_')]
+
+
+def _faithful_run(self, link, **kwargs):
+    # Mimic core's BaseObfuscator.run dispatch so any obfuscator can be driven
+    # through its real code path, including those that override run().
+    return getattr(self, link.executor.name)(link, **kwargs)
+
+
+class _TypeTestLink:
+    def __init__(self, plain, executor='sh'):
+        self.command = base64.b64encode(plain.encode()).decode()
+        self.executor = types.SimpleNamespace(name=executor)
+        self.id = 'type-test-link'
+
+
+def _build_obfuscated(obf_cls, plain):
+    import app.utility.base_obfuscator as base_obfuscator
+    orig = base_obfuscator.BaseObfuscator.run
+    base_obfuscator.BaseObfuscator.run = _faithful_run
+    try:
+        return obf_cls().run(_TypeTestLink(plain))
+    finally:
+        base_obfuscator.BaseObfuscator.run = orig
+
+
+def _assert_reproduce_or_refuse(obf_cls):
+    shells = _available_shells()
+    assert shells, 'no shell available to run the type test'
+    for plain, expected_out, expected_code in _HARMLESS_CASES:
+        # Tests use no network: an obfuscator that needs an external resource may
+        # raise while building, which is an acceptable refusal (no command runs).
+        with patch('requests.get', side_effect=OSError('no network in tests')):
+            try:
+                built = _build_obfuscated(obf_cls, plain)
+            except Exception:
+                continue
+        if built is None:
+            continue
+        if any(hint in built for hint in _NETWORK_HINTS):
+            # Fetches an external resource; building it is allowed, running it is not.
+            continue
+        for shell in shells:
+            proc = subprocess.run([shell, '-c', built], capture_output=True, text=True, timeout=30)
+            reproduced = proc.stdout == expected_out and proc.returncode == expected_code
+            assert reproduced or proc.returncode != 0, (
+                '%s in %s: obfuscated %r neither reproduced (%r/%r) nor failed loudly '
+                '(got %r/%r) - a success that never ran'
+                % (obf_cls.__module__, shell, plain, expected_out, expected_code,
+                   proc.stdout, proc.returncode))
+
+
+@pytest.mark.parametrize('name', _discover_obfuscator_names())
+def test_obfuscator_reproduces_or_refuses(name):
+    _assert_reproduce_or_refuse(_load_obfuscator(name))
+
+
+def test_type_check_catches_an_echo_only_obfuscator(tmp_path):
+    # Plant the same fault in another obfuscator: it decodes the command and
+    # echoes the text instead of running it, so it would report success without
+    # the command ever running. The run-time check above must flag it.
+    src = (
+        'from app.utility.base_obfuscator import BaseObfuscator\n'
+        'class Obfuscation(BaseObfuscator):\n'
+        '    @property\n'
+        '    def supported_platforms(self):\n'
+        '        return dict(darwin=["sh"], linux=["sh"])\n'
+        '    def sh(self, link):\n'
+        '        return \'echo "$(echo %s | base64 --decode)"\' % link.command\n'
+    )
+    path = tmp_path / 'echo_only.py'
+    path.write_text(src)
+    spec = importlib.util.spec_from_file_location('obfuscators.echo_only', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    with pytest.raises(AssertionError):
+        _assert_reproduce_or_refuse(mod.Obfuscation)
