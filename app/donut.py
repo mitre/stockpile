@@ -2,6 +2,7 @@ import donut
 import os
 import base64
 import shlex
+import tempfile
 
 
 async def donut_handler(services, args):
@@ -23,7 +24,13 @@ async def donut_handler(services, args):
         donut_dir, _ = os.path.split(exe_path)
         donut_path = os.path.join(donut_dir, donut_file)
         parameters = await _get_parameters(services.get('data_svc'), donut_file, args.get('X-Link-Id'))
-        shellcode = donut.create(file=exe_path, params=parameters)
+        # uploaded payloads are encrypted on disk, so donut can't open them directly
+        _, exe_contents = await services.get('file_svc').read_file(os.path.basename(exe_path))
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            plain_path = os.path.join(tmp_dir, 'payload.exe')
+            with open(plain_path, 'wb') as f:
+                f.write(exe_contents)
+            shellcode = donut.create(file=plain_path, params=parameters)
         _write_shellcode_to_file(shellcode, donut_path)
     else:
         print('[!] No executable found for donut payload: {}'.format(donut_file))
