@@ -16,12 +16,13 @@ OUTSIDE = {}  # routes in another place, with the reason
 PLACE, PLACE_BEFORE = f'/api/v2/plugins/{PLUGIN.name}/', f'/plugin/{PLUGIN.name}/'
 OLD = re.compile(r'/(plugin|file/download_exfil|api(?!/(v2|docs)(/|$)))(/|$)')
 METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE')
-CALL = re.compile(r"""\$api\s*\.(\w+)\(\s*['"`](?=/)""")
+CALL = re.compile(r"""\$api\s*\.(\w+)\(\s*['"`]""")
 FILLED_IN = re.compile(r'[$#]?\{[^{}]*\}|%s|\$\w+|<[\w-]+>')
 SERVER = re.compile(r"""(^|[(=\[]|[})]|%s|\$\w+|//(localhost|[\d.]+|[^/]*:\d+))$""")  # what is in front of an address: nothing, or the name of the server
 LITERAL = re.compile(r"""(['"`])(/[A-Za-z][^\s'"`?#]*)[^\s'"`]*\1""")
 REST = r"""(?:(?<=/)<[\w-]+>|[^\s'"`?#,;)<>|\\])*"""
 AT_SERVER = re.compile(r"""(?:/(?:localhost|127\.0\.0\.1)(?::\d+)?|[$#]?\{[\w.]*server\w*\}|\$server)(/%s)""" % REST, re.IGNORECASE)
+NO_SLASH = re.compile(r"""(?<=['"`])(?:api|plugin|file)/%s""" % REST)  # a text can lack the first slash
 PAGES, MANUAL = CALDERA / 'plugins/magma/src/router.js', CALDERA / 'plugins/fieldmanual/sphinx-docs'
 SERVED, IS_OLD, LOST, NOT_KNOWN = 'something answers', 'an old address', 'nothing answers', 'the plugin with the pages is not here'
 
@@ -58,6 +59,7 @@ def find_addresses(core, files):
         methods = {call.end(): call[1].upper() for call in CALL.finditer(text)}
         places = {address.start(2): address[2] for address in known.finditer(text) if SERVER.search(address[1])}
         places.update({address.start(1): address[1] for address in AT_SERVER.finditer(text)})
+        places.update({address.start(): '/' + address[0] for address in NO_SLASH.finditer(text)})
         if file.endswith(('.vue', '.html', '.js')):
             places.update({address.start(2): address[2] for address in LITERAL.finditer(text)})
         found |= {(file, methods.get(place), FILLED_IN.sub('x', address)) for place, address in places.items()}
@@ -106,6 +108,9 @@ async def test_every_address_is_one_of_today_and_answers(core):
     ('page.vue', '$api.get("%sgui")' % PLACE_BEFORE, {('GET', PLACE_BEFORE + 'gui'): IS_OLD}),
     ('page.js', "fetch('/api/rest', {method: 'POST'})", {(None, '/api/rest'): IS_OLD}),
     ('page.html', '<img src="/gui/img/unknown.png"><script src="/gui/js/shared.js">', {(None, '/gui/img/unknown.png'): LOST, (None, '/gui/js/shared.js'): SERVED}),
+    ('page.vue', "$api.get('api/rest')", {('GET', '/api/rest'): IS_OLD}),
+    ('page.vue', "$api.get('api/v2/plugins/%s/unknown')" % PLUGIN.name, {('GET', PLACE + 'unknown'): LOST}),
+    ('code.py', "address = '%sgui'" % PLACE_BEFORE[1:], {(None, PLACE_BEFORE + 'gui'): IS_OLD}),
     ('page.html', '<a href="/unknown/page.css">', {(None, '/unknown/page.css'): LOST}),
     ('code.py', "address = '%sgui'" % PLACE_BEFORE, {(None, PLACE_BEFORE + 'gui'): IS_OLD}),
     ('code.py', "'%s/file/download' % server, '/tmp/file', 'data/api/x', 'https://example.org/api/rest'", {(None, '/file/download'): SERVED}),
