@@ -221,7 +221,7 @@ class LogicalPlanner:
                 self.log.debug(
                     f"Skipping {len(link_probability_success)} link(s) with insufficient likelihood of success"
                 )
-            chosen_link = None
+            chosen_link = self._backup_atomic_ordering(links_insufficient_data)
 
         return chosen_link
 
@@ -258,6 +258,8 @@ class LogicalPlanner:
             query=query_features)
         query_features_success_links_count = len(query_features_success_matrix)
         successful_links_count = len(success_matrix)
+        if successful_links_count == 0:
+            return 0, query_links_count
 
         # Bayes applied to queried links (actions)
         prob_a = successful_links_count / total_links_count

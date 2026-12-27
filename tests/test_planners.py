@@ -244,6 +244,34 @@ class TestBayesPlanner:
         result = planner._backup_atomic_ordering([link1, link2])
         assert result.ability.ability_id == 'ab-1'
 
+    async def _pick_link(self, past, candidates):
+        """Return the ability ID the planner picks, given (ability ID, status) pairs from past operations."""
+        adversary = FakeAdversary(atomic_ordering=['ab-1', 'ab-2', 'ab-3'])
+        planner = self._make_planner(operation=FakeOperation(adversary=adversary))
+
+        def link(ability_id, status=0):
+            return FakeLink(ability=FakeAbility(ability_id=ability_id), executor=FakeExecutor(), status=status)
+
+        past_operation = FakeOperation(chain=[link(*entry) for entry in past], adversary=adversary)
+        planner.matrix_past_links = await planner._build_past_links_matrix([past_operation])
+        chosen = await planner._get_highest_probability_link([link(ability_id) for ability_id in candidates])
+        return chosen.ability.ability_id if chosen else None
+
+    @pytest.mark.asyncio
+    async def test_untried_link_runs_when_known_links_are_unlikely(self):
+        past = [('ab-1', 1)] * 3 + [('ab-2', 0)]
+        assert await self._pick_link(past, ['ab-1', 'ab-2', 'ab-3']) == 'ab-2'
+        assert await self._pick_link(past, ['ab-1', 'ab-3']) == 'ab-3'
+
+    @pytest.mark.asyncio
+    async def test_unlikely_link_is_still_dropped(self):
+        assert await self._pick_link([('ab-1', 1)] * 3 + [('ab-2', 0)], ['ab-1']) is None
+
+    @pytest.mark.asyncio
+    async def test_no_successful_past_links(self):
+        assert await self._pick_link([('ab-1', 1)] * 3, ['ab-1', 'ab-2']) == 'ab-2'
+        assert await self._pick_link([('ab-1', 1)] * 3, ['ab-1']) is None
+
     def test_get_useful_facts(self):
         planner = self._make_planner()
         link = FakeLink()
