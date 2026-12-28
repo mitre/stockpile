@@ -39,7 +39,7 @@ class LogicalPlanner:
         - min_link_data: the minimum number of past instances of a link (actions) in existing past
         operational data necessary for planner to utilize its probability of success.
         Can be custom set by user in 
-        \stockpile\data\planners\48e1a882-1606-4910-8f2d-2352eb80cba2.yml, default is 3.
+        plugins/stockpile/data/planners/48e1a882-1606-4910-8f2d-2352eb80cba2.yml, default is 3.
         - debug: Boolean indicating whether planner should log link selection
         logic in DEBUG level system output. Defaults to False, can also be changed in
         .yml config.
