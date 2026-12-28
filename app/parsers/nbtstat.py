@@ -32,3 +32,4 @@ class Parser(BaseParser):
                     )
         except Exception:  # nosec B110
             pass
+        return relationships
