@@ -331,6 +331,38 @@ class TestReachableRequirement:
         result = await req.enforce(link, op)
         assert result is False
 
+    @pytest.mark.asyncio
+    async def test_enforce_fails_relationship_from_fact_source(self):
+        req = self.Mod.Requirement({'enforcements': {'source': 'remote.host', 'edge': 'has'}})
+        fact = FakeFact(trait='remote.host', value='10.0.0.5')
+        link = FakeLink(used=[fact], host='host1')
+        rel = FakeRelationship(
+            source=FakeFact(trait='remote.host', value='10.0.0.5'),
+            edge='has',
+        )
+        op = FakeOperation(chain=[])
+        op._relationships = [rel]
+        result = await req.enforce(link, op)
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_enforce_passes_host_from_fact_source_and_operation(self):
+        req = self.Mod.Requirement({'enforcements': {'source': 'remote.host', 'edge': 'has'}})
+        fact = FakeFact(trait='remote.host', value='10.0.0.5')
+        link = FakeLink(used=[fact], host='host1')
+        seeded, learned = [
+            FakeRelationship(
+                source=FakeFact(trait='remote.host', value='10.0.0.5'),
+                edge='has',
+                target=FakeFact(trait='share.name', value=share),
+            )
+            for share in ('saved', 'found')
+        ]
+        op = FakeOperation(chain=[FakeLink(host='host1', relationships=[learned])])
+        op._relationships = [seeded, learned]
+        result = await req.enforce(link, op)
+        assert result is True
+
 
 # ===== req_like requirement =====
 

@@ -14,9 +14,7 @@ class Requirement(BaseRequirement):
         for uf in link.used:
             if self.enforcements['source'] == uf.trait:
                 for r in self._get_relationships(uf, relationships):
-                    links = [x for x in operation.chain if r in x.relationships]
-                    host = links[0].host
-                    if r.source.value == uf.value:
-                        if link.host == host:  # running on the host that created this relationship
-                            return True
+                    # a relationship from a fact source has no link in this operation
+                    if any(link.host == x.host for x in operation.chain if r in x.relationships):
+                        return True
         return False
