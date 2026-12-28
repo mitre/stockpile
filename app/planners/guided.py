@@ -329,6 +329,9 @@ class LogicalPlanner:
         max_dist = 0
 
         for goal in goals:
+            if goal.target not in graph:
+                self.planning_svc.log.debug(f'No ability leads to goal {goal.target}, skipping it.')
+                continue
             shortest_path = nx.shortest_path(graph, target=goal.target)
 
             for node, path in shortest_path.items():

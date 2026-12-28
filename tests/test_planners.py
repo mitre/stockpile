@@ -433,6 +433,19 @@ class TestGuidedPlanner:
         await planner.execute()
         planning_svc.execute_planner.assert_awaited_once()
 
+    @pytest.mark.asyncio
+    async def test_goal_without_matching_ability_is_skipped(self):
+        executor = FakeExecutor(command='whoami', parsers=[FakeParser([FakeParserConfig(source='host.user.name')])])
+        ability = FakeAbility(ability_id='ab-1', _executor=executor)
+        goals = [FakeGoal(target='host.user.name'), FakeGoal(target='host.user.password')]
+        op = FakeOperation(objective=FakeObjective(goals=goals), agents=[FakeAgent()],
+                           adversary=FakeAdversary(atomic_ordering=['ab-1']))
+        data_svc = MagicMock(locate=AsyncMock(return_value=[ability]))
+        planning_svc = MagicMock(get_service=MagicMock(return_value=data_svc))
+        planner = self.Mod.LogicalPlanner(op, planning_svc)
+        graph = await planner._build_attack_graph(['ab-1'], None)
+        assert await planner._build_distance_table(graph, goals) == {'ab-1': 1}
+
     def test_calculate_goal_action_penalty(self):
         objective = FakeObjective(goals=[])
         adversary = FakeAdversary(atomic_ordering=[])
