@@ -8,6 +8,7 @@ REQUEST_TIMEOUT = 30
 
 
 class Obfuscation(BaseObfuscator):
+    """Hides a command at the end of a picture that the agent downloads from the server. It works with sh only."""
 
     @property
     def supported_platforms(self):
@@ -19,6 +20,12 @@ class Obfuscation(BaseObfuscator):
     """ EXECUTORS """
 
     def sh(self, link):
+        """Make a picture with the command at its end in data/payloads, unless this step has one already.
+
+        :param link: step with the command in base64
+        :return: command that downloads the picture and runs its end
+        :raises requests.RequestException: if the server cannot get a picture from the web
+        """
         if not path.isfile('data/payloads/meow-%s.jpg' % link.id):
             response = requests.get('https://aws.random.cat/meow', verify=True, timeout=REQUEST_TIMEOUT)
             response.raise_for_status()

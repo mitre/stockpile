@@ -49,12 +49,21 @@ class Parser(BaseParser):
                         "pkinit client authentication", "any purpose")
 
     def __init__(self, parser_info):
+        """Keep what the parser gets for one step.
+
+        :param parser_info: dictionary with the mappers, the used_facts and the source_facts
+        """
         super().__init__(parser_info)
         self.mappers = parser_info['mappers']
         self.used_facts = parser_info['used_facts']
         self.log = logging.getLogger('Parser')
 
     def parse(self, blob):
+        """Read the certificate templates from the output, as the report of Certify or else as the JSON of certipy.
+
+        :param blob: output of the command; anything but a text gives nothing
+        :return: list of relationships from a template to its CA
+        """
         if not isinstance(blob, str):
             return []
         # Detect format: certipy is JSON, Certify is a text report.
@@ -64,6 +73,11 @@ class Parser(BaseParser):
 
     # ---------- Linux / certipy (JSON) ----------
     def _parse_certipy(self, blob):
+        """Read the JSON of certipy. A template without a name or a CA is left out.
+
+        :param blob: output of certipy, also with text around the JSON
+        :return: list of relationships from a template to its first CA, empty if there is no JSON
+        """
         relationships = []
         try:
             data = json.loads(self._strip_to_json(blob))
@@ -92,6 +106,11 @@ class Parser(BaseParser):
 
     # ---------- Windows / Certify (text) ----------
     def _parse_certify(self, blob):
+        """Read the report of Certify, one block for each template. A block without a template name or a CA is left out.
+
+        :param blob: the report
+        :return: list of relationships from a template to its CA
+        """
         relationships = []
         # Split into per-template blocks. Each starts at a 'CA Name' line.
         # Keep it simple and robust: slice on the 'Template Name' anchor.
@@ -114,6 +133,12 @@ class Parser(BaseParser):
         return relationships
 
     def _classify(self, block, name_flags, ekus):
+        """Return the set of ESC classes, such as ESC1, that a template belongs to. The class docstring has the rules.
+
+        :param block: part of the report for this template
+        :param name_flags: text of its name flags, or None
+        :param ekus: text of its extended key usages, empty if it has none, or None if the report has no such line
+        """
         classes = set()
         nf = (name_flags or '').lower()
         eku = (ekus or '').lower()
@@ -136,6 +161,7 @@ class Parser(BaseParser):
         return classes
 
     def _esc4(self, block):
+        """Tell if the block of a template gives a group of ordinary users the right to change the template."""
         # Look only within the Object Control Permissions section for a
         # dangerous right granted to a low-priv principal.
         oc = block.split('Object Control Permissions', 1)
@@ -159,6 +185,13 @@ class Parser(BaseParser):
         return m.group(1).strip() if m else None
 
     def _emit(self, relationships, esc_key, name, ca):
+        """Add the relationship from a template to its CA to the list, if the class is one of SUPPORTED.
+
+        :param relationships: list that is added to
+        :param esc_key: ESC class in capitals; it begins the names of both traits
+        :param name: name of the template
+        :param ca: name of the CA
+        """
         if esc_key not in self.SUPPORTED:
             return
         prefix = esc_key.lower()
@@ -172,6 +205,7 @@ class Parser(BaseParser):
 
     @staticmethod
     def _strip_to_json(blob):
+        """Return the part of blob from the first { to the last }, or blob itself if there is no such part."""
         if not isinstance(blob, str):
             return blob
         start = blob.find('{'); end = blob.rfind('}')

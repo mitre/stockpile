@@ -17,11 +17,20 @@ class Parser(BaseParser):
     """
 
     def __init__(self, parser_info):
+        """Keep what the parser gets for one step.
+
+        :param parser_info: dictionary with the mappers, the used_facts and the source_facts
+        """
         super().__init__(parser_info)
         self.mappers = parser_info['mappers']
         self.log = logging.getLogger('Parser')
 
     def parse(self, blob):
+        """Return a relationship with only a source for each line that ends in .pfx, and each mapper.
+
+        :param blob: output of the command; anything but a text gives nothing
+        :return: list of relationships, empty if there is no such line
+        """
         relationships = []
         if not isinstance(blob, str):
             return relationships

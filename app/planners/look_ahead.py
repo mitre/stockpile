@@ -71,6 +71,10 @@ class LogicalPlanner:
         await self.planning_svc.execute_planner(self)
 
     async def look_ahead(self):
+        """Run one step and wait for it: the one with the highest future reward of all agents.
+
+        For each agent this is the best ability that has a link now. If no agent has one, the planner ends.
+        """
         # Get highest scoring link over all agents
         agent_link_rewards = []
         for agent in self.operation.agents:

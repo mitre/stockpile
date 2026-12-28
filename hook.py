@@ -9,6 +9,10 @@ access = BaseWorld.Access.APP
 
 
 async def enable(services):
+    """Register the handler for payloads that end in .donut, and the obfuscators of the plugin.
+
+    :param services: services of Caldera by name; file_svc and data_svc are used
+    """
     stockpile_svc = StockpileService(services)
     await services.get('file_svc').add_special_payload('.donut', 'plugins.stockpile.app.donut.donut_handler')
     await stockpile_svc.data_svc.store(

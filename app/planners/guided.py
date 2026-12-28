@@ -34,9 +34,15 @@ class AttackGraph:
     """
 
     def __init__(self):
+        """Start with a graph that has no abilities and no facts."""
         self.sources = {}  # each ability and fact, with those that lead to it; dictionaries, because they keep the order
 
     def add_edge(self, source: Union[Ability, str], target: Union[Ability, str]):
+        """Add to the graph that one thing leads to another. New ones are added, and a known pair changes nothing.
+
+        :param source: ability or fact trait that leads to the target
+        :param target: ability or fact trait
+        """
         self.sources.setdefault(source, {})
         self.sources.setdefault(target, {})[source] = True
 
@@ -260,6 +266,7 @@ class LogicalPlanner:
         DEBUG function - writes what leads to what to the log.
         """
         def name(node):
+            """Return a node as text for the log: a trait itself, an ability by the start of its ID and its name."""
             return node if isinstance(node, str) else '{}..:{}'.format(node.ability_id[:7], node.name)
 
         for target, sources in graph.sources.items():

@@ -43,12 +43,22 @@ class Parser(BaseParser):
     RUBEUS_REALM_RE = re.compile(r"UserRealm\s*:\s*(?P<realm>\S+)")
 
     def __init__(self, parser_info):
+        """Keep what the parser gets for one step.
+
+        :param parser_info: dictionary with the mappers, the used_facts and the source_facts
+        """
         super().__init__(parser_info)
         self.mappers = parser_info['mappers']
         self.used_facts = parser_info['used_facts']
         self.log = logging.getLogger('Parser')
 
     def _emit(self, username, upn, nt):
+        """Return the two relationships for one recovered hash: user name with hash, and the UPN.
+
+        :param username: name of the user without a domain
+        :param upn: name of the user with the domain, if the output has it
+        :param nt: NT hash in small letters
+        """
         rels = [
             Relationship(source=Fact('domain.user.name', username),
                          edge='has_hash',
@@ -59,6 +69,11 @@ class Parser(BaseParser):
         return rels
 
     def parse(self, blob):
+        """Read the recovered hashes from the output. Rubeus is only looked for if there is no line of certipy.
+
+        :param blob: output of the command; anything but a text gives nothing
+        :return: list of relationships, only the hash if there is no user name, and empty without a hash
+        """
         relationships = []
         if not isinstance(blob, str):
             return relationships

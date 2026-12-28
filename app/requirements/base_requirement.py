@@ -1,4 +1,8 @@
 class BaseRequirement:
+    """Base of the requirements of Stockpile: compares known relationships with the facts of a link.
+
+    A subclass has enforce(). The enforcements of the ability name the edge, and the target if there is one.
+    """
 
     def __init__(self, requirement_info):
         self.enforcements = requirement_info['enforcements']

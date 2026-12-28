@@ -6,6 +6,7 @@ from app.utility.base_service import BaseService
 
 
 class StockpileService(BaseService):
+    """Service of the plugin Stockpile: builds payloads that are Go code, and reads the settings of contacts."""
 
     def __init__(self, services):
         self.auth_svc = services.get('auth_svc')

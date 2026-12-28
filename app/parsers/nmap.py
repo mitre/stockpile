@@ -4,6 +4,7 @@ from app.utility.base_parser import BaseParser
 
 
 class Parser(BaseParser):
+    """Finds the open ports in the output of nmap. If the command used a fact of a trait, that value is taken."""
 
     def parse(self, blob):
         relationships = []
@@ -22,6 +23,7 @@ class Parser(BaseParser):
 
     @staticmethod
     def _locate_port(line):
+        """Return the number at the start of a line of nmap that says open, or None for any other line."""
         try:
             if 'open' in line:
                 port = line.split()[0].split('/')[0]

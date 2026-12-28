@@ -8,9 +8,11 @@ UPPER = ''.join(chr(ord('A') + i) for i in range(ALPHABET_SIZE))
 
 
 class Obfuscation(BaseObfuscator):
+    """Hides a command with a Caesar cipher: each letter moves by a random number of places, and other signs stay."""
 
     @property
     def supported_platforms(self):
+        """The shells that this obfuscator has a method for, by the platform of the agent."""
         return dict(
             darwin=['sh'],
             linux=['sh'],
@@ -20,6 +22,11 @@ class Obfuscation(BaseObfuscator):
     """ EXECUTORS """
 
     def sh(self, link):
+        """Encode the command for sh. Each call uses another shift.
+
+        :param link: step with the command in base64
+        :return: command that decodes the text with tr and runs it
+        """
         plaintext = self.decode_bytes(link.command)
         shift = randint(1, ALPHABET_SIZE - 1)  # nosec B311
         ciphertext = self._encipher(plaintext, shift)
@@ -34,6 +41,11 @@ class Obfuscation(BaseObfuscator):
             self._sh_single_quote(plain_alphabet))
 
     def psh(self, link):
+        """Encode the command for PowerShell. Each call uses another shift.
+
+        :param link: step with the command in base64
+        :return: command that moves the letters back and runs the text
+        """
         plaintext = self.decode_bytes(link.command)
         shift = randint(1, ALPHABET_SIZE - 1)  # nosec B311
         ciphertext = self._encipher(plaintext, shift)
@@ -54,17 +66,21 @@ class Obfuscation(BaseObfuscator):
 
     @staticmethod
     def _rotate(alphabet, shift):
+        """Return the alphabet moved by shift places. The letters that leave the start come at the end."""
         return alphabet[shift:] + alphabet[:shift]
 
     @classmethod
     def _encipher(cls, text, shift):
+        """Return text with each letter of A to Z moved by shift places. Other signs stay as they are."""
         table = str.maketrans(LOWER + UPPER, cls._rotate(LOWER, shift) + cls._rotate(UPPER, shift))
         return text.translate(table)
 
     @staticmethod
     def _sh_single_quote(s):
+        """Return the text s in single quotes for sh, with every quote inside of it kept."""
         return "'" + s.replace("'", "'\\''") + "'"
 
     @staticmethod
     def _psh_single_quote(s):
+        """Return the text s in single quotes for PowerShell, with every quote inside of it doubled."""
         return "'" + s.replace("'", "''") + "'"
