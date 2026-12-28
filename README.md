@@ -4,26 +4,22 @@
 
 The Stockpile plugin supplies Caldera with TTPs and adversary profiles. This plugin serves as the core repository of abilities, adversaries, planners and facts. These components are all loaded through the `plugins/stockpile/data/*` directory.
 
-### Context:
-Repository for abilities, adversaries, and facts
-
-### Known Limitations:
-
-- The `donut-shellcode` python package is not currently supported for ARM chip architectures. Thus the package cannot be installed on newer Mac systems with the M chip series.
+[Read the full docs](https://caldera.readthedocs.io/en/latest/Plugin-library.html#stockpile)
 
 ## Installation:
 
-This is a core Caldera plugin and is loaded by default via the plugin loader. Ensure it is present in the `plugins/` directory and listed as enabled in your active configuration file (`conf/local.yml`, or `conf/default.yml` if you start the server with `--insecure`).
+Caldera enables the plugin by default. It is in the `plugins` list of `conf/local.yml`, or of `conf/default.yml` if you start the server with `--insecure`.
 
 ## Dependencies/Requirements:
 
-No additional dependencies are required beyond a standard Caldera installation, except for these:
+The plugin loads with a standard Caldera installation. These parts need more:
 
-- A `.donut` payload needs the `donut-shellcode` package that `requirements.txt` lists, and a Sandcat agent with the `donut` extension.
-- The C# code of System processes (its `.donut` payload) and of Find LSASS Process ID needs the Builder plugin with Docker, which compiles it. Builder is not enabled by default. Both abilities also have a PowerShell command that needs none of this.
-- The `steganography` obfuscator needs the `requests` package from the same file, and a server that can reach `aws.random.cat`, where it asks for a picture. Where `donut-shellcode` cannot be installed, pip installs nothing from that file; install `requests` by itself there.
-- File Hunter Mission and Inject Sandcat DLL into process need Go on the server, which builds their programs. The DLL also needs the `mingw-w64` compiler.
-- The ready-made Sandcat agents have no extensions and cannot run these abilities. A server with Go can build an agent with the extension: `shellcode` for Spawn calculator (shellcode) and Shutdown Target System, `shells` for Quit Outlook and Stop PowerShell processes, `native_aws` for Exfil Compressed Archive to S3 via Golang. For `native_aws`, the Go module `github.com/aws/aws-sdk-go` has to be in Sandcat's `gocat/go.mod` before Caldera starts.
+- `.donut` payloads: the `donut-shellcode` package from `requirements.txt`, on a server with an x86-64 processor, and a Sandcat agent with the `donut` extension.
+- The `steganography` obfuscator: the `requests` package from `requirements.txt`, and a server that can reach `aws.random.cat`, where it asks for a picture. On a server with an ARM processor, such as a Mac with the M chip series, install `requests` by itself.
+- The C# code of System processes (its `.donut` payload) and of Find LSASS Process ID: the Builder plugin with Docker, which compiles it. Add `builder` to the `plugins` list to enable it. The PowerShell command of both abilities runs with a standard installation.
+- File Hunter Mission and Inject Sandcat DLL into process: GoLang on the server, which builds their programs. The DLL also needs the `mingw-w64` compiler.
+- Abilities for a Sandcat agent with an extension, which a server with GoLang builds: `shellcode` for Spawn calculator (shellcode) and Shutdown Target System, `shells` for Quit Outlook and Stop PowerShell processes, `native_aws` for Exfil Compressed Archive to S3 via Golang. For `native_aws`, add the Go module `github.com/aws/aws-sdk-go` to Sandcat's `gocat/go.mod` before Caldera starts.
+- The ADCS abilities: the tools that the [AD CS guide](docs/adcs-esc.md) lists.
 
 ## Getting Started:
 
