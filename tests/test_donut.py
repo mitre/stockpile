@@ -5,6 +5,7 @@ import importlib.util
 import os
 import sys
 import types
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import MagicMock, AsyncMock, patch, mock_open
 
@@ -73,6 +74,34 @@ class TestDonutHandler:
                                          {'file': 'Tool.donut', 'X-Link-Id': None})
         assert seen == [b'MZ plain']
         assert (tmp_path / 'Tool.donut').read_bytes() == b'shellcode'
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('error', [None, RuntimeError('donut failed')])
+    async def test_donut_handler_deletes_decrypted_copy(self, tmp_path, error):
+        """The decrypted copy is gone afterwards, also when donut fails."""
+        exe_path = tmp_path / 'Tool.exe'
+        exe_path.write_bytes(b'encrypted on disk')
+        file_svc = AsyncMock()
+        file_svc.find_file_path = AsyncMock(side_effect=[(None, None), (None, str(exe_path))])
+        file_svc.read_file = AsyncMock(return_value=('Tool.exe', b'MZ plain'))
+        data_svc = AsyncMock()
+        data_svc.locate = AsyncMock(return_value=[])
+        copies = []
+
+        def create(file, params):
+            assert os.path.isfile(file)
+            copies.append(file)
+            if error:
+                raise error
+            return b'shellcode'
+
+        with patch.object(self.mod.donut, 'create', side_effect=create), \
+                (pytest.raises(RuntimeError) if error else nullcontext()):
+            await self.mod.donut_handler({'file_svc': file_svc, 'data_svc': data_svc},
+                                         {'file': 'Tool.donut', 'X-Link-Id': None})
+        assert len(copies) == 1
+        assert not os.path.exists(copies[0])
+        assert not os.path.exists(os.path.dirname(copies[0]))
 
     @pytest.mark.asyncio
     async def test_donut_handler_no_exe(self):
