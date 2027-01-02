@@ -1,0 +1,31 @@
+- id: 32975de1-c153-4bf7-b2c5-483b92813b2c
+  name: Timestomp a marker file
+  description: |
+    Demonstrates the modification of file timestamps on a
+    uniquely named temporary marker file to support the
+    validation of detection controls for T1070.006 (Timestomp).
+    The test is designed to modify and remove only the
+    artifact it creates.
+  tactic: defense-evasion
+  technique:
+    attack_id: T1070.006
+    name: "Indicator Removal: Timestomp"
+  platforms:
+    linux:
+      sh:
+        command: |
+          f=$(mktemp /tmp/caldera-t1070-006.XXXXXXXX) || exit 1; trap 'rm -f "$f"' EXIT; ls -l "$f" && touch -t 202001011200 "$f" && ls -l "$f"
+    windows:
+      psh,pwsh:
+        command: |
+          $f = Join-Path ([System.IO.Path]::GetTempPath()) "caldera-t1070-006-$([guid]::NewGuid()).txt";
+          $i = New-Item -ItemType File -Path $f -ErrorAction Stop;
+          try {
+            "Before: $($i.LastWriteTime.ToString('s'))";
+            $d = [datetime]'2020-01-01T12:00:00';
+            $i.CreationTime = $d; $i.LastWriteTime = $d; $i.LastAccessTime = $d;
+            $i.Refresh();
+            "After: $($i.LastWriteTime.ToString('s'))"
+          } finally {
+            Remove-Item -LiteralPath $f -Force
+          }
